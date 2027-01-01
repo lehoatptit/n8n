@@ -1,0 +1,179 @@
+"""Cấu hình, database, HTTP và thông báo."""
+import json
+import os
+import sqlite3
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+
+class Config:
+    def __init__(self, env=None):
+        e = os.environ if env is None else env
+        self.data = Path(e.get("DATA_DIR", "/data"))
+        self.public_url = e.get("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
+        self.api_token = e.get("APP_API_TOKEN", "")
+        self.review_password = e.get("REVIEW_PASSWORD", "")
+        self.tz_offset = float(e.get("TZ_OFFSET_HOURS", "7"))
+        self.max_scripts = int(e.get("MAX_VIDEOS_PER_DAY", "3"))
+        self.caps = {
+            "facebook": int(e.get("FB_DAILY_CAP", "10")),
+            "instagram": int(e.get("IG_DAILY_CAP", "10")),
+            "tiktok": int(e.get("TIKTOK_DAILY_CAP", "5")),
+        }
+        self.graph = e.get("GRAPH_BASE", "https://graph.facebook.com").rstrip("/")
+        self.graph_version = e.get("GRAPH_API_VERSION", "v27.0")
+        self.fb_page_id = e.get("FB_PAGE_ID", "")
+        self.fb_token = e.get("FB_PAGE_TOKEN", "")
+        self.ig_user_id = e.get("IG_USER_ID", "")
+        self.tiktok_base = e.get("TIKTOK_BASE", "https://open.tiktokapis.com").rstrip("/")
+        self.tiktok_key = e.get("TIKTOK_CLIENT_KEY", "")
+        self.tiktok_secret = e.get("TIKTOK_CLIENT_SECRET", "")
+        self.tiktok_refresh = e.get("TIKTOK_REFRESH_TOKEN", "")
+        self.tts_base = e.get("TTS_BASE", "https://api.elevenlabs.io").rstrip("/")
+        self.tts_key = e.get("ELEVENLABS_API_KEY", "")
+        self.tts_voice = e.get("TTS_VOICE_ID", "")
+        self.tts_model = e.get("TTS_MODEL", "eleven_flash_v2_5")
+        self.telegram_base = e.get("TELEGRAM_BASE", "https://api.telegram.org").rstrip("/")
+        self.telegram_token = e.get("TELEGRAM_BOT_TOKEN", "")
+        self.telegram_chat = e.get("TELEGRAM_CHAT_ID", "")
+        self.ffmpeg = e.get("FFMPEG", "ffmpeg")
+        self.ffprobe = e.get("FFPROBE", "ffprobe")
+
+    def enabled_platforms(self):
+        found = []
+        if self.fb_page_id and self.fb_token:
+            found.append("facebook")
+        if self.ig_user_id and self.fb_token:
+            found.append("instagram")
+        if self.tiktok_key and self.tiktok_secret and self.tiktok_refresh:
+            found.append("tiktok")
+        return found
+
+
+SCHEMA = """
+create table if not exists content(
+  id integer primary key autoincrement,
+  topic text not null,
+  material text not null default '',
+  script text,
+  video text,
+  ai_generated integer not null default 1,
+  status text not null default 'idea',
+  scripted_at real,
+  error text,
+  created_at real not null
+);
+create table if not exists job(
+  id integer primary key autoincrement,
+  content_id integer not null references content(id),
+  platform text not null,
+  caption text not null,
+  scheduled_at real not null,
+  status text not null default 'queued',
+  platform_ref text,
+  publish_sent integer not null default 0,
+  post_id text,
+  attempts integer not null default 0,
+  next_at real not null default 0,
+  locked_until real not null default 0,
+  started_at real,
+  done_at real,
+  error text,
+  unique(content_id, platform)
+);
+create table if not exists kv(key text primary key, value text not null);
+"""
+
+
+class DB:
+    def __init__(self, cfg):
+        cfg.data.mkdir(parents=True, exist_ok=True)
+        self.path = cfg.data / "autopost.db"
+        with self.tx() as c:
+            c.executescript(SCHEMA)
+
+    @contextmanager
+    def tx(self):
+        conn = sqlite3.connect(self.path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("pragma foreign_keys=on")
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def one(self, sql, *args):
+        with self.tx() as c:
+            row = c.execute(sql, args).fetchone()
+            return dict(row) if row else None
+
+    def all(self, sql, *args):
+        with self.tx() as c:
+            return [dict(r) for r in c.execute(sql, args)]
+
+    def run(self, sql, *args):
+        with self.tx() as c:
+            cur = c.execute(sql, args)
+            return cur.lastrowid if sql.lstrip().lower().startswith("insert") else cur.rowcount
+
+    def update(self, table, row_id, **fields):
+        cols = ",".join(f"{k}=?" for k in fields)
+        return self.run(f"update {table} set {cols} where id=?", *fields.values(), row_id)
+
+
+class ApiError(Exception):
+    """transient=True: thử lại được. False: nền tảng từ chối."""
+
+    def __init__(self, message, transient):
+        super().__init__(message)
+        self.transient = transient
+
+
+def request(method, url, *, headers=None, json_body=None, form=None, data=None, timeout=60, raw=False):
+    headers = dict(headers or {})
+    if json_body is not None:
+        data = json.dumps(json_body).encode()
+        headers["Content-Type"] = "application/json; charset=UTF-8"
+    elif form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    # Không đưa URL vào thông báo lỗi: URL có thể chứa token.
+    where = f"{method} {urllib.parse.urlsplit(url).netloc}"
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read()[:500].decode("utf-8", "replace")
+        raise ApiError(f"{where} -> {exc.code}: {detail}", exc.code == 429 or exc.code >= 500) from None
+    except (OSError, ValueError) as exc:
+        raise ApiError(f"{where} -> {type(exc).__name__}", True) from None
+    except Exception as exc:  # http.client.HTTPException: phản hồi đứt giữa chừng
+        raise ApiError(f"{where} -> {type(exc).__name__}", True) from None
+    if raw:
+        return body
+    try:
+        return json.loads(body or b"{}")
+    except ValueError:
+        raise ApiError(f"{where} -> phản hồi không phải JSON", True) from None
+
+
+def notify(cfg, text):
+    """Gửi Telegram. Lỗi gửi tin không được làm hỏng job."""
+    if not (cfg.telegram_token and cfg.telegram_chat):
+        print("NOTIFY:", text, flush=True)
+        return
+    try:
+        request("POST", f"{cfg.telegram_base}/bot{cfg.telegram_token}/sendMessage",
+                json_body={"chat_id": cfg.telegram_chat, "text": text[:4000]}, timeout=15)
+    except ApiError as exc:
+        print("NOTIFY lỗi:", exc, "|", text, flush=True)
+
+
+def now():
+    return time.time()

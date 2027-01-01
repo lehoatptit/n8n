@@ -1,0 +1,22 @@
+# Đăng video tự động: n8n + AI → Facebook, Instagram, TikTok
+
+AI viết kịch bản, hệ thống tạo giọng đọc và dựng video dọc, bạn duyệt, rồi đăng theo lịch. Facebook và Instagram đăng công khai; TikTok vào hộp nháp để bạn bấm đăng.
+
+**Trạng thái:** đã kiểm thử với dịch vụ giả lập. Chưa chạy trên Docker, n8n hay API thật; xem [báo cáo kiểm thử](docs/04-kiem-thu.md).
+
+## Tài liệu
+
+1. [Nghiệp vụ](docs/01-nghiep-vu.md)
+2. [Kiến trúc](docs/02-kien-truc.md)
+3. [Hướng dẫn triển khai](docs/03-trien-khai.md)
+4. [Kiểm thử](docs/04-kiem-thu.md)
+
+## Thư mục
+
+| Đường dẫn | Nội dung |
+|---|---|
+| `app/` | Dịch vụ Python: trạng thái, dựng video, đăng bài, trang duyệt |
+| `n8n/` | Ba workflow (`build.py` sinh ra file JSON) |
+| `deploy/`, `docker-compose.yml` | Triển khai |
+| `tests/` | Kiểm thử |
+| `skills/social-video-autopost/` | Skill thiết kế hệ thống loại này (bản tổng quát, dùng PostgreSQL) |

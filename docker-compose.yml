@@ -1,0 +1,40 @@
+services:
+  app:
+    build: ./app
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      PUBLIC_BASE_URL: https://${DOMAIN}
+    volumes:
+      - app_data:/data
+    restart: unless-stopped
+
+  n8n:
+    image: n8nio/n8n:${N8N_VERSION:-3.7.9}
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?dat N8N_ENCRYPTION_KEY trong .env}
+      GENERIC_TIMEZONE: Asia/Ho_Chi_Minh
+      N8N_SECURE_COOKIE: "false"
+    ports:
+      - "127.0.0.1:5678:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n:/workflows:ro
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    environment:
+      DOMAIN: ${DOMAIN:?dat DOMAIN trong .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    restart: unless-stopped
+
+volumes:
+  app_data:
+  n8n_data:
+  caddy_data:

@@ -1,0 +1,9 @@
+{$DOMAIN} {
+	@public path / /review /review/* /media/* /health
+	handle @public {
+		reverse_proxy app:8000
+	}
+	handle {
+		respond 404
+	}
+}
