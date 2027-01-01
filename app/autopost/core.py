@@ -23,7 +23,18 @@ class Config:
             "facebook": int(e.get("FB_DAILY_CAP", "10")),
             "instagram": int(e.get("IG_DAILY_CAP", "10")),
             "tiktok": int(e.get("TIKTOK_DAILY_CAP", "5")),
+            "youtube": int(e.get("YOUTUBE_DAILY_CAP", "5")),
         }
+        self.youtube_base = e.get("YOUTUBE_BASE", "https://www.googleapis.com").rstrip("/")
+        self.google_token_url = e.get("GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
+        self.youtube_id = e.get("YOUTUBE_CLIENT_ID", "")
+        self.youtube_secret = e.get("YOUTUBE_CLIENT_SECRET", "")
+        self.youtube_refresh = e.get("YOUTUBE_REFRESH_TOKEN", "")
+        self.youtube_privacy = e.get("YOUTUBE_PRIVACY", "public")
+        self.youtube_kids = e.get("YOUTUBE_MADE_FOR_KIDS", "no")
+        self.muse_base = e.get("MUSE_BASE", "https://api.meta.ai").rstrip("/")
+        self.muse_key = e.get("MUSE_API_KEY", "")
+        self.muse_max = int(e.get("MUSE_MAX_PER_DAY", "3"))
         self.graph = e.get("GRAPH_BASE", "https://graph.facebook.com").rstrip("/")
         self.graph_version = e.get("GRAPH_API_VERSION", "v27.0")
         self.fb_page_id = e.get("FB_PAGE_ID", "")
@@ -57,6 +68,8 @@ class Config:
             found.append("instagram")
         if self.tiktok_key and self.tiktok_secret and self.tiktok_refresh:
             found.append("tiktok")
+        if self.youtube_id and self.youtube_secret and self.youtube_refresh:
+            found.append("youtube")
         return found
 
 
@@ -91,6 +104,8 @@ create table if not exists job(
   error text,
   unique(content_id, platform)
 );
+create table if not exists muse(id integer primary key autoincrement, content_id integer not null,
+  sent_at real not null, watch_at real not null default 0, video_id text, dead integer not null default 0);
 create table if not exists kv(key text primary key, value text not null);
 create table if not exists session(id text primary key, expires real not null);
 create table if not exists event(id integer primary key autoincrement, at real not null,

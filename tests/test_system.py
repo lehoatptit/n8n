@@ -45,6 +45,10 @@ class Fake:
         self.ig_status = "FINISHED"
         self.fb_published = self.fb_uploaded = False
         self.uploaded = b""
+        self.muse_state, self.muse_video, self.muse_request, self.muse_redirect = "completed", b"", None, False
+        self.leaked = None
+        self.yt_bytes, self.yt_posts, self.yt_meta, self.yt_status = b"", 0, None, {}
+        self.yt_fault = None  # 'half' | 'lost' | 'gone'
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -59,6 +63,70 @@ class Fake:
 
         self.server, self.url = serve(Handler)
 
+    def send(self, h, code, payload=b"", headers=()):
+        h.send_response(code)
+        for name, value in headers:
+            h.send_header(name, value)
+        h.send_header("Content-Length", str(len(payload)))
+        h.end_headers()
+        h.wfile.write(payload)
+
+    def muse(self, h, path, body):
+        if path == "/cdn":
+            self.leaked = h.headers.get("Authorization")
+            return self.send(h, 200, self.muse_video)
+        key = ("muse_create" if h.command == "POST" else "muse_content" if path.endswith("/content")
+               else "muse_list" if path == "/v1/videos" else "muse_status")
+        self.calls.append(key)
+        fault = self.faults.get(key)
+        if key == "muse_create":
+            self.muse_request = json.loads(body)
+        if fault == "drop":
+            h.close_connection = True
+        elif fault:
+            self.send(h, fault, b"{}")
+        elif key == "muse_content" and self.muse_redirect:
+            self.send(h, 302, headers=[("Location", self.url.replace("127.0.0.1", "localhost") + "/cdn")])
+        elif key == "muse_content":
+            self.send(h, 200, self.muse_video)
+        else:
+            error = {"code": "content_policy_violation", "message": "bị chặn"} if self.muse_state == "failed" else None
+            self.send(h, 200, json.dumps({"id": "video_1", "status": self.muse_state, "error": error}).encode())
+
+    def youtube(self, h, path, body):
+        if path == "/google/token":
+            self.calls.append("yt_token")
+            return self.send(h, self.faults.get("yt_token") or 200, b'{"access_token":"y","expires_in":3600}')
+        if path == "/upload/youtube/v3/videos":
+            self.calls.append("yt_init")
+            if self.faults.get("yt_init"):
+                return self.send(h, self.faults["yt_init"], b"{}")
+            self.yt_posts += 1
+            self.yt_bytes, self.yt_meta = b"", json.loads(body)
+            return self.send(h, 200, headers=[("Location", self.url + "/yt-session")])
+        size = int((h.headers.get("Content-Range") or f"/{len(body)}").rsplit("/", 1)[1])
+        done = json.dumps({"id": "yt-video", "status": {"uploadStatus": "uploaded", "privacyStatus": "public",
+                                                        **self.yt_status}}).encode()
+        if self.yt_fault == "gone":
+            return self.send(h, 404, b"{}")
+        if body:
+            self.calls.append("yt_put")
+            fault, self.yt_fault = self.yt_fault, None
+            if fault == "half":  # đứt giữa chừng: chỉ nhận được một nửa
+                self.yt_bytes += body[:len(body) // 2]
+                h.close_connection = True
+                return
+            self.yt_bytes += body
+            if fault == "lost":  # nhận đủ nhưng mất phản hồi
+                h.close_connection = True
+                return
+        else:
+            self.calls.append("yt_query")
+        if len(self.yt_bytes) >= size:
+            return self.send(h, 201, done)
+        received = [("Range", f"bytes=0-{len(self.yt_bytes) - 1}")] if self.yt_bytes else []
+        return self.send(h, 308, headers=received)
+
     def count(self, key):
         return self.calls.count(key)
 
@@ -66,6 +134,10 @@ class Fake:
         path = urllib.parse.urlsplit(h.path).path
         form = dict(urllib.parse.parse_qsl(body.decode("latin1"))) if h.command == "POST" else {}
         key, data = path, {}
+        if path.startswith("/v1/videos") or path == "/cdn":
+            return self.muse(h, path, body)
+        if path in ("/google/token", "/upload/youtube/v3/videos", "/yt-session"):
+            return self.youtube(h, path, body)
         if path == "/v1/messages":
             key, data = "ai", llm()
             self.ai_request = json.loads(body)
@@ -137,7 +209,7 @@ def llm(stop="end_turn", script=None):
     script = script or {
         "scenes": [{"voiceover": "Xin chào, đây là video thử nghiệm: 100% tiếng Việt, có dấu 'nháy' và \\ gạch."},
                    {"voiceover": "Cảnh thứ hai kết thúc tại đây, cảm ơn bạn đã xem."}],
-        "captions": {"facebook": "Bài FB #thu", "instagram": "Bài IG #thu", "tiktok": "Bài TT #thu"},
+        "captions": {"facebook": "Bài FB #thu", "instagram": "Bài IG #thu", "tiktok": "Bài TT #thu", "youtube": "Bài YT #thu"},
         "fact_flags": ["<script>alert(1)</script>"]}
     return {"stop_reason": stop, "content": [{"type": "thinking", "thinking": ""},
                                              {"type": "text", "text": json.dumps(script)}]}
@@ -170,7 +242,8 @@ class Base(unittest.TestCase):
                "TELEGRAM_BASE": self.fake.url, "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1",
                "FB_PAGE_ID": "page", "FB_PAGE_TOKEN": "tok", "IG_USER_ID": "ig", "TIKTOK_CLIENT_KEY": "k",
                "TIKTOK_CLIENT_SECRET": "s", "TIKTOK_REFRESH_TOKEN": "r1", "TTS_VOICE_ID": "v", "ELEVENLABS_API_KEY": "k",
-               "ANTHROPIC_BASE": self.fake.url, "ANTHROPIC_API_KEY": "sk-test-key",
+               "ANTHROPIC_BASE": self.fake.url, "MUSE_BASE": self.fake.url, "YOUTUBE_BASE": self.fake.url,
+               "GOOGLE_TOKEN_URL": self.fake.url + "/google/token", "MUSE_API_KEY": "muse-test-key", "ANTHROPIC_API_KEY": "sk-test-key",
                "FFMPEG": FFMPEG, "FFPROBE": FFPROBE}
         self.cfg = Config(env)
         self.svc = Service(self.cfg)
@@ -179,6 +252,7 @@ class Base(unittest.TestCase):
         (self.dir / "inbox").mkdir()
         shutil.copy(self.shared / "good.mp4", self.dir / "inbox")
         shutil.copy(self.shared / "bad.mp4", self.dir / "inbox")
+        self.fake.muse_video = (self.shared / "good.mp4").read_bytes()
 
     def tearDown(self):
         for server in (self.app, self.fake.server):

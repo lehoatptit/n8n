@@ -2,6 +2,7 @@
 
 Không hàm nào gửi lại lệnh đăng khi publish_sent đã bật.
 """
+from . import youtube
 from .core import ApiError, now, request
 
 UNKNOWN = {"status": "needs_check", "error": "không xác định được kết quả đăng, hãy kiểm tra trên trang"}
@@ -148,4 +149,4 @@ def tiktok(ctx, job, content):
     return {"status": "working"}
 
 
-ADAPTERS = {"facebook": facebook, "instagram": instagram, "tiktok": tiktok}
+ADAPTERS = {"facebook": facebook, "instagram": instagram, "tiktok": tiktok, "youtube": youtube.publish}

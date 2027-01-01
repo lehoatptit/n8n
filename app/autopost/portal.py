@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from . import settings, video, voices
+from . import muse, settings, video, voices
 from .core import ApiError, now
 from .service import stage
 from .theme import ICONS, SHELL
@@ -13,20 +13,23 @@ STATUS = {"idea": "Ý tưởng", "scripting": "AI đang viết", "rendering": "�
           "review": "Chờ duyệt", "approved": "Đã duyệt", "rejected": "Từ chối", "failed": "Lỗi",
           "scheduled": "Chờ đăng", "problem": "Đăng lỗi", "done": "Đã đăng", "cancelled": "Đã hủy",
           "queued": "Chờ đăng", "working": "Đang đăng", "published": "Đã đăng", "inbox": "Nháp TikTok",
-          "needs_check": "Cần kiểm tra"}
+          "needs_check": "Cần kiểm tra",
+          "muse_wait": "Chờ gửi MUSE", "muse_sending": "Đang gửi MUSE", "muse_running": "MUSE đang tạo"}
 TONE = {"review": "warn", "needs_check": "warn", "inbox": "warn", "failed": "bad", "problem": "bad",
         "published": "ok", "done": "ok", "scheduled": "info", "queued": "info", "approved": "ok",
-        "scripting": "busy", "rendering": "busy", "working": "busy"}
-BUSY = ("scripting", "rendering", "working")
-NAV = [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("videos", "Video", "film"),
+        "scripting": "busy", "rendering": "busy", "working": "busy",
+        "muse_wait": "busy", "muse_sending": "busy", "muse_running": "busy"}
+MAKING = ("muse_wait", "muse_sending", "muse_running")
+BUSY = ("scripting", "rendering", "working", *MAKING)
+NAV = [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("muse", "Video MUSE", "spark"), ("videos", "Video", "film"),
        ("schedule", "Lịch đăng", "calendar"), ("assets", "Ảnh nền", "image"), ("voices", "Giọng đọc", "mic"),
        ("settings", "Cấu hình", "gear"),
        ("logs", "Nhật ký", "list")]
-PLATFORMS = ("facebook", "instagram", "tiktok")
-NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok"}
+PLATFORMS = ("facebook", "instagram", "tiktok", "youtube")
+NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
 FILTERS = ["", "review", "scheduled", "inbox", "done", "problem", "failed", "rejected"]
 STEPS = ["Ý tưởng", "AI viết", "Dựng video", "Duyệt", "Lên lịch", "Đã đăng"]
-STEP_OF = {"idea": 0, "scripting": 1, "rendering": 2, "rendering_import": 2, "review": 3, "rejected": 3,
+STEP_OF = {"idea": 0, "muse_wait": 2, "muse_sending": 2, "muse_running": 2, "scripting": 1, "rendering": 2, "rendering_import": 2, "review": 3, "rejected": 3,
            "scheduled": 4, "working": 4, "problem": 4, "cancelled": 4, "inbox": 5, "done": 6}
 
 
@@ -121,7 +124,7 @@ class Portal:
             return sum(state in states for _, _, state in items)
 
         flow = [("Ý tưởng", count("idea"), "/portal/ideas", "bulb"),
-                ("Đang sản xuất", count("scripting", "rendering", "rendering_import"), "/portal/ideas", "gear"),
+                ("Đang sản xuất", count("scripting", "rendering", "rendering_import", *MAKING), "/portal/ideas", "gear"),
                 ("Chờ duyệt", count("review"), "/portal/videos?status=review", "eye"),
                 ("Chờ đăng", count("scheduled", "working"), "/portal/videos?status=scheduled", "calendar"),
                 ("Đã đăng", count("done"), "/portal/videos?status=done", "check")]
@@ -171,7 +174,7 @@ class Portal:
                 + f'<div id="todo">{card("Cần bạn xử lý", todo)}</div>' + card("Sắp đăng", timeline) + "</div><div>"
                 + card("Sẵn sàng vận hành", setup, aside=f'<span class="badge">{done}/{len(checks)}</span>')
                 + card("Hạn mức 24 giờ", meters) + "</div></div>")
-        return "Tổng quan", body, bool(count("scripting", "rendering", "working"))
+        return "Tổng quan", body, bool(count(*BUSY))
 
     # --- Ý tưởng ---
 
@@ -265,7 +268,7 @@ class Portal:
             right += card("Lời đọc", f'<form method="post" action="{base}/script">{scenes}'
                           '<label>Thêm cảnh (để trống nếu không cần)<textarea name="voiceover" rows="2"></textarea></label>'
                           '<button class="btn">Lưu và dựng lại video</button></form>')
-        if status in ("idea", "failed"):
+        if status in ("idea", "failed") and "muse" not in script:
             right += card("Sửa ý tưởng", f'<form method="post" action="{base}/update"><label>Chủ đề'
                           f'<input type="text" name="topic" required value="{esc(c["topic"])}"></label><label>Tư liệu'
                           f'<textarea name="material" rows="5">{esc(c["material"])}</textarea></label>'
@@ -283,7 +286,7 @@ class Portal:
             note = " <small class=muted>chỉ vào hộp nháp</small>" if p == "tiktok" else ""
             fields += (f'<fieldset><label class="row"><input type="checkbox" name="platform" value="{p}" checked> '
                        f'{chip(p)}{note}</label><textarea name="caption_{p}" rows="4" maxlength="2200">'
-                       f'{esc(script.get("captions", {}).get(p))}</textarea></fieldset>')
+                       f'{esc(script.get("captions", {}).get(p) or script.get("captions", {}).get("facebook"))}</textarea></fieldset>')
         return (f'<form method="post" action="{action}">{fields}<label>Giờ đăng (UTC{self.cfg.tz_offset:+g}, để trống = ngay)'
                 f'<input type="datetime-local" name="when"></label><button class="btn primary">{label}</button></form>')
 
@@ -301,7 +304,14 @@ class Portal:
         if status == "idea":
             out += button(base + "/write", "Viết & dựng ngay", "primary")
         if status == "failed":
-            out += button(base + "/retry", "Thử lại", "primary")
+            paid = self.muse_retry_cost(c)
+            if paid is None:
+                out += button(base + "/retry", "Thử lại", "primary")
+            elif paid:
+                out += button(base + "/retry", "Tạo lại (tính phí)", "primary",
+                              f"Gửi lệnh mới cho MUSE, phí khoảng {paid:.2f} USD. Đã kiểm tra dev.meta.ai chưa?")
+            else:
+                out += button(base + "/retry", "Kiểm tra lại (miễn phí)", "primary")
         if status == "review":
             out += button(base + "/reject", "Từ chối", "danger", "Từ chối video này?")
         if status == "rejected" and c["video"]:
@@ -311,6 +321,47 @@ class Portal:
         if status in ("idea", "review", "rejected", "failed") and not jobs:
             out += button(base + "/delete", "Xóa", "danger", "Xóa hẳn nội dung này?")
         return out
+
+    def muse_retry_cost(self, c):
+        """None: không phải video MUSE. 0: chỉ hỏi lại. Số khác: phí đặt mới."""
+        data = json.loads(c["script"]) if c["script"] else {}
+        if "muse" not in data:
+            return None
+        row = self.db.one("select * from muse where content_id=? order by id desc limit 1", c["id"])
+        if row and row["video_id"] and not row["dead"]:
+            return 0
+        return data["muse"]["seconds"] * muse.PRICE_PER_SECOND
+
+    def muse_page(self):
+        cfg = self.cfg
+        items = [x for x in self.contents() if x[0]["script"] and "muse" in json.loads(x[0]["script"])]
+        used = self.db.one("select count(*) n from muse where sent_at>?", now() - 86400)["n"]
+        last = self.db.one("select value from kv where key='last_muse_tick'")
+        warn = ""
+        if not last or now() - float(last["value"]) > 600:
+            warn = ('<p class="alert bad">n8n chưa gọi bước lấy video MUSE. Nhập lại workflow và bật Publish, '
+                    'nếu không video sẽ không về.</p>')
+        if not cfg.muse_key:
+            form = empty("Nhập Meta Model API key trong Cấu hình trước.", "/portal/settings#muse", "Mở Cấu hình")
+        else:
+            form = ('<form method="post" action="/portal/muse/create" data-confirm="Gửi cho MUSE? Phí khoảng 0.80 USD."><label>Mô tả video (cảnh, nhân vật, lời thoại đặt trong ngoặc kép)'
+                    '<textarea name="prompt" rows="6" maxlength="4000" required placeholder="Bà ngoại nấu canh chua '
+                    'trong bếp quê, nắng chiều, máy quay đẩy chậm"></textarea></label>'
+                    f'<label>Độ dài (giây)<input type="number" name="seconds" value="10" min="{muse.MIN_SECONDS}" '
+                    f'max="{muse.MAX_SECONDS}" data-price="{muse.PRICE_PER_SECOND}" required>'
+                    '<small>Phí ước tính: <b class="cost">0.80</b> USD</small></label>'
+                    '<label>Caption đăng bài (dòng đầu là tiêu đề YouTube)<textarea name="caption" rows="3" '
+                    'maxlength="2200" required></textarea></label><button class="btn primary">Tạo video</button></form>'
+                    '<p><small>Khung dọc 9:16, 720p, có âm thanh. Meta không công bố hỗ trợ tiếng Việt, hãy nghe kỹ '
+                    'lời thoại trước khi duyệt. Người nổi tiếng và nhân vật hãng phim bị chặn.</small></p>')
+        rows = "".join(
+            f'<li><div>{self.link(c["id"], c["topic"])}<small>{esc(c["error"])[:200]}</small></div>{badge(state)}'
+            f'<a class="btn" href="/portal/video/{c["id"]}">Mở</a></li>' for c, _, state in items[:30])
+        listing = f'<ul class="todo">{rows}</ul>' if rows else empty("Chưa có video MUSE nào.")
+        body = (warn + f'<div class="cols even"><div>{card("Tạo video bằng MUSE", form)}</div><div>'
+                + card("Video đã đặt", listing, aside=f'<span class="badge">{used}/{cfg.muse_max} trong 24 giờ</span>')
+                + "</div></div>")
+        return "Video MUSE", body, any(state in MAKING for _, _, state in items)
 
     def job_actions(self, j, content_id):
         base, extra = f"/portal/job/{j['id']}", f'<input type="hidden" name="content" value="{content_id}">'

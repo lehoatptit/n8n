@@ -10,6 +10,7 @@ ICONS = {
     "list": "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
     "eye": "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
     "check": "M4 12l5 5L20 6",
+    "spark": "M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 3v4M21 5h-4",
     "mic": "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
     "inbox": "M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5",
 }
@@ -68,7 +69,7 @@ h1{margin:0;font-size:27px;letter-spacing:-.4px}h2{font-size:16px;margin:0}.top 
 .badge.ok{background:rgba(16,185,129,.16);color:#10b981}.badge.warn{background:rgba(245,158,11,.18);color:#d97706}.badge.bad{background:rgba(239,68,68,.15);color:#ef4444}
 .badge.info{background:rgba(14,165,233,.16);color:#0ea5e9}.badge.busy{background:rgba(99,102,241,.18);color:var(--brand);animation:pulse 1.3s infinite}
 .pf{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:7px;color:#fff;background:#64748b;margin-right:4px}
-.pf.facebook{background:#1877f2}.pf.instagram{background:linear-gradient(45deg,#f59e0b,#e1306c,#833ab4)}.pf.tiktok{background:#111827;border:1px solid #374151}
+.pf.facebook{background:#1877f2}.pf.instagram{background:linear-gradient(45deg,#f59e0b,#e1306c,#833ab4)}.pf.tiktok{background:#111827;border:1px solid #374151}.pf.youtube{background:#ff0033}
 .toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}.tabs{display:flex;gap:6px;flex-wrap:wrap}
 .tab{display:flex;gap:7px;align-items:center;padding:7px 14px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--text);text-decoration:none;font-size:13.5px;transition:transform .15s,border-color .2s}
 .tab:hover{transform:translateY(-2px);border-color:var(--brand)}.tab.here{background:linear-gradient(120deg,#4f46e5,#9333ea);border-color:transparent;color:#fff}.tab em{background:rgba(148,163,184,.3);color:inherit}
@@ -119,6 +120,7 @@ document.querySelectorAll('form[method=post]').forEach(f=>f.addEventListener('su
  if(f.dataset.confirm&&!f.dataset.ok){e.preventDefault();pending=f;ask.querySelector('p').textContent=f.dataset.confirm;ask.showModal();return}
  const b=f.querySelector('button.btn:not([type=button])');if(b)setTimeout(()=>b.disabled=true,0)}));
 document.addEventListener('play',e=>{if(e.target.tagName==='AUDIO')document.querySelectorAll('audio').forEach(a=>{if(a!==e.target)a.pause()})},true);
+document.querySelectorAll('[data-price]').forEach(i=>i.addEventListener('input',()=>{const v=(i.value*i.dataset.price||0).toFixed(2);i.parentElement.querySelector('.cost').textContent=v;i.form.dataset.confirm='Gửi cho MUSE? Phí khoảng '+v+' USD.'}));
 document.querySelectorAll('.eye').forEach(b=>b.onclick=()=>{const i=b.previousElementSibling,s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Ẩn':'Hiện'});
 document.querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{const o=b.nextElementSibling;b.disabled=true;o.className='result';o.textContent='Đang kiểm tra…';
  try{const d=await(await fetch('/portal/test/'+b.dataset.test,{method:'POST'})).json();o.className='result '+(d.ok?'ok':'bad');o.textContent=d.message||d.error}

@@ -26,6 +26,7 @@ def post(name, y, path, body="={}", timeout=900000):
 chains = [
     (every("Mỗi 30 phút", 0, 30), post("AI viết kịch bản", 0, "/api/generate", timeout=60000)),
     (every("Mỗi 2 phút", 240, 2), post("Đăng bài đến hạn", 240, "/api/tick")),
+    (every("Mỗi 1 phút", 720, 1), post("Lấy video MUSE", 720, "/api/muse/tick")),
     (node("Khi lỗi", "errorTrigger", 1, 0, 480, {}),
      post("Báo lỗi về app", 480, "/api/alert",
           "={{ JSON.stringify({ message: $json.workflow.name + ': ' + ($json.execution?.error?.message || $json.trigger?.error?.message || '') }) }}",

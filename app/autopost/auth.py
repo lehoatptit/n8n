@@ -137,7 +137,7 @@ __ERROR____WARN__<input type="hidden" name="next" value="__NEXT__">
 <label>Mật khẩu<span class="field"><input type="password" name="password" autocomplete="current-password" required><button type="button" class="eye">Hiện</button></span></label>
 <button class="go">Đăng nhập</button>
 </form>
-<div class="chips"><span>AI viết kịch bản</span><span>Facebook</span><span>Instagram</span><span>TikTok</span></div>
+<div class="chips"><span>AI viết kịch bản</span><span>Facebook</span><span>Instagram</span><span>TikTok</span><span>YouTube</span></div>
 </main>
 <script>
 const eye=document.querySelector('.eye');eye.onclick=()=>{const i=eye.previousElementSibling,s=i.type==='password';i.type=s?'text':'password';eye.textContent=s?'Ẩn':'Hiện'};

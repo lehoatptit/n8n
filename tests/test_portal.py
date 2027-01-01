@@ -404,10 +404,10 @@ class PortalTest(Base):
         import re
         self.approved(["facebook"], at=now() + 3600)
         self.svc.add_idea("ý")
-        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets", "/portal/voices",
+        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets", "/portal/voices", "/portal/muse",
                  "/portal/settings", "/portal/logs", "/portal/video/1", "/portal/video/2"]
-        routes = re.compile(r"/portal(/(ideas|videos|schedule|assets|voices|settings|logs|video/\d+))?")
-        posts = re.compile(r"/portal/(settings|logout|ideas/add|assets/delete|voices/choose|video/\d+/(write|delete|update|retry|"
+        routes = re.compile(r"/portal(/(ideas|muse|videos|schedule|assets|voices|settings|logs|video/\d+))?")
+        posts = re.compile(r"/portal/(settings|logout|ideas/add|assets/delete|voices/choose|muse/create|video/\d+/(write|delete|update|retry|"
                            r"script|approve|reject|back|restore|platforms)|job/\d+/(now|reschedule|cancel|restore|"
                            r"published|retry|caption|confirm))")
         for path in pages:
@@ -474,6 +474,188 @@ class PortalTest(Base):
         self.assertIn("Không lấy được", self.view("/portal/voices"))
         self.cfg.tts_key = ""
         self.assertIn("API key", self.view("/portal/voices"))
+
+    # --- video MUSE ---
+
+    def order(self, seconds="10", prompt="Bà nấu canh\nlời thoại", caption="Tiêu đề <hay>\n#bep"):
+        """Đặt video và gửi ngay trong luồng này để kết quả ổn định."""
+        cid = self.svc.muse_create(prompt, seconds, caption)
+        self.svc.muse_submit(cid)
+        return cid
+
+    def state(self, cid):
+        return self.svc.get(cid)["status"]
+
+    def test_muse_from_portal_to_review_and_four_platforms(self):
+        self.cfg.youtube_id = self.cfg.youtube_secret = self.cfg.youtube_refresh = "y" * 12
+        self.post("/portal/muse/create", {"prompt": "Bà nấu canh", "seconds": "8", "caption": "Canh chua"})
+        cid = self.only()["id"]
+        self.wait(cid, "muse_running")
+        self.assertEqual(self.fake.muse_request, {"model": "muse-video-2.0", "prompt": "Bà nấu canh",
+                                                  "duration": 8, "ratio": "9:16", "resolution": "720p"})
+        status, body = self.http("POST", "/api/muse/tick", {})
+        self.assertEqual((status, json.loads(body)["jobs"]), (200, [{"id": cid, "status": "review"}]))
+        page = self.view(f"/portal/video/{cid}")
+        for name in ("facebook", "instagram", "tiktok", "youtube"):
+            self.assertIn(f"caption_{name}", page)
+        self.assertNotIn("Sửa ý tưởng", page)
+        self.assertEqual(list((self.dir / "inbox").glob("muse-*")), [])
+        self.post(f"/portal/video/{cid}/approve", {"platform": "youtube", "caption_youtube": "Canh chua\nngon"})
+        self.svc.tick()
+        self.assertEqual(self.svc.db.one("select status from job")["status"], "published")
+        self.assertTrue(self.fake.yt_meta["status"]["containsSyntheticMedia"])
+
+    def test_muse_input_limits_and_daily_cap(self):
+        for seconds, prompt, caption in (("3", "a", "c"), ("31", "a", "c"), ("x", "a", "c"), ("10", " ", "c"),
+                                         ("10", "a", "")):
+            with self.assertRaises(Rejected):
+                self.svc.muse_create(prompt, seconds, caption)
+        self.cfg.muse_max = 2
+        self.order(), self.order()
+        with self.assertRaisesRegex(Rejected, "đã đạt 2"):
+            self.svc.muse_create("a", "10", "c")
+        self.cfg.muse_key = ""
+        with self.assertRaisesRegex(Rejected, "khóa MUSE"):
+            self.svc.muse_create("a", "10", "c")
+        self.assertEqual(self.fake.count("muse_create"), 2)
+        self.assertIn("Nhập Meta Model API key", self.view("/portal/muse"))
+
+    def test_muse_rejected_order_is_free(self):
+        self.fake.faults["muse_create"] = 400
+        cid = self.order()
+        self.assertEqual(self.state(cid), "failed")
+        self.assertEqual(self.svc.db.one("select count(*) n from muse")["n"], 0)
+
+    def test_muse_unknown_outcome_never_resends_by_itself(self):
+        for fault in ("drop", 500):
+            self.fake.faults["muse_create"] = fault
+            cid = self.order()
+            self.assertIn("tính tiền hai lần", self.svc.get(cid)["error"])
+            self.svc.muse_tick(), self.svc.muse_tick(), self.svc.muse_submit(cid)
+        self.assertEqual(self.fake.count("muse_create"), 2)
+        self.assertIn("Tạo lại (tính phí)", self.view(f"/portal/video/{cid}"))
+        del self.fake.faults["muse_create"]
+        self.assertEqual(self.svc.retry_content(cid), "muse_wait")
+        self.svc.muse_tick()
+        self.assertEqual((self.state(cid), self.fake.count("muse_create")), ("review", 3))
+
+    def test_muse_restart_while_sending(self):
+        cid = self.svc.muse_create("a", "10", "c")
+        self.svc.db.run("update content set status='muse_sending'")
+        self.svc.recover()
+        self.assertEqual(self.state(cid), "failed")
+        self.svc.muse_tick()
+        self.assertEqual(self.fake.count("muse_create"), 0)
+
+    def test_muse_slow_render_rechecks_for_free(self):
+        self.fake.muse_state = "in_progress"
+        cid = self.order()
+        self.svc.muse_tick()
+        self.assertEqual(self.state(cid), "muse_running")
+        self.svc.db.run("update muse set watch_at=watch_at-4000")
+        self.svc.muse_tick()
+        self.assertEqual(self.state(cid), "failed")
+        self.assertIn("miễn phí", self.view(f"/portal/video/{cid}"))
+        self.cfg.muse_max = 1  # kiểm tra lại không tính vào hạn mức
+        self.assertEqual(self.svc.retry_content(cid), "muse_running")
+        self.fake.muse_state = "completed"
+        self.svc.muse_tick()
+        self.assertEqual((self.state(cid), self.fake.count("muse_create")), ("review", 1))
+
+    def test_muse_failure_then_paid_retry(self):
+        self.fake.muse_state = "failed"
+        cid = self.order()
+        self.svc.muse_tick()
+        self.assertIn("content_policy_violation", self.svc.get(cid)["error"])
+        self.assertEqual(self.svc.retry_content(cid), "muse_wait")
+
+    def test_muse_download_problems(self):
+        self.fake.faults["muse_content"] = 500
+        cid = self.order()
+        self.svc.muse_tick()
+        self.assertEqual(self.state(cid), "muse_running")
+        del self.fake.faults["muse_content"]
+        self.fake.muse_redirect = True
+        self.svc.muse_tick()
+        self.assertEqual((self.state(cid), self.fake.leaked), ("review", None), "không mang key sang máy chủ khác")
+        self.fake.muse_redirect = False
+        self.fake.muse_video = (self.shared / "bad.mp4").read_bytes()
+        bad = self.order()
+        self.svc.muse_tick()
+        self.assertEqual(self.state(bad), "failed")
+        self.assertEqual(list((self.dir / "inbox").glob("muse-*")), [])
+
+    # --- YouTube ---
+
+    def youtube_job(self):
+        self.cfg.youtube_id = self.cfg.youtube_secret = self.cfg.youtube_refresh = "y" * 12
+        cid = self.order()
+        self.svc.muse_tick()
+        self.svc.approve(cid, {"youtube": "Tiêu đề <hay>\nmô tả #bep"}, now())
+        return self.svc.db.one("select id from job")["id"]
+
+    def run_due(self):
+        self.svc.db.run("update job set next_at=0")
+        self.svc.tick()
+        return self.svc.db.one("select * from job")
+
+    def test_youtube_publish_sends_metadata_once(self):
+        self.youtube_job()
+        job = self.run_due()
+        self.assertEqual((job["status"], job["post_id"]), ("published", "yt-video"))
+        self.assertEqual(self.fake.yt_meta["snippet"]["title"], "Tiêu đề ‹hay›")
+        self.assertEqual(self.fake.yt_meta["status"]["privacyStatus"], "public")
+        self.assertFalse(self.fake.yt_meta["status"]["selfDeclaredMadeForKids"])
+        self.assertEqual(self.fake.yt_bytes, self.fake.muse_video)
+        self.run_due()
+        self.assertEqual(self.fake.yt_posts, 1)
+
+    def test_youtube_interrupted_upload_resumes(self):
+        self.youtube_job()
+        self.fake.yt_fault = "half"
+        self.assertEqual(self.run_due()["status"], "working")
+        self.assertEqual(self.run_due()["status"], "published")
+        self.assertEqual((self.fake.yt_posts, self.fake.yt_bytes), (1, self.fake.muse_video))
+
+    def test_youtube_lost_response_does_not_duplicate(self):
+        self.youtube_job()
+        self.fake.yt_fault = "lost"
+        self.run_due()
+        self.assertEqual(self.run_due()["status"], "published")
+        self.assertEqual((self.fake.yt_posts, self.fake.count("yt_put")), (1, 1))
+
+    def test_youtube_expired_session_after_send_needs_human(self):
+        self.youtube_job()
+        self.fake.yt_fault = "lost"
+        self.run_due()
+        self.fake.yt_fault = "gone"
+        self.assertEqual(self.run_due()["status"], "needs_check")
+        self.assertEqual(self.fake.yt_posts, 1)
+
+    def test_youtube_private_lock_and_rejection_are_not_reported_as_published(self):
+        self.youtube_job()
+        self.fake.yt_status = {"privacyStatus": "private"}
+        job = self.run_due()
+        self.assertEqual(job["status"], "needs_check")
+        self.assertIn("riêng tư", job["error"])
+        self.svc.resolve(job["id"], "retry")
+        self.fake.yt_status = {"uploadStatus": "rejected", "rejectionReason": "duplicate"}
+        self.assertEqual(self.run_due()["status"], "failed")
+
+    def test_youtube_refused_init_fails_cleanly(self):
+        self.youtube_job()
+        self.fake.faults["yt_init"] = 403
+        job = self.run_due()
+        self.assertEqual((job["status"], job["publish_sent"]), ("failed", 0))
+
+    def test_youtube_and_muse_settings(self):
+        self.post("/portal/settings", {"YOUTUBE_CLIENT_ID": "c" * 12, "YOUTUBE_CLIENT_SECRET": "s" * 12,
+                                       "YOUTUBE_REFRESH_TOKEN": "r" * 12, "MUSE_MAX_PER_DAY": "5"})
+        self.assertIn("youtube", self.cfg.enabled_platforms())
+        self.assertEqual(self.cfg.muse_max, 5)
+        for name in ("youtube", "muse"):
+            body = self.http("POST", f"/portal/test/{name}", b"", "user", {"Origin": self.url})[1]
+            self.assertTrue(json.loads(body)["ok"], name)
 
 del Base  # lớp nền không có test
 

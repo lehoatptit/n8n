@@ -21,6 +21,7 @@ MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch b�
             "delete": "Đã xóa", "update": "Đã lưu ý tưởng", "retry": "Đang thử lại",
             "script": "Đang dựng lại video", "approve": "Đã duyệt và lên lịch", "reject": "Đã từ chối",
             "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng", "voice": "Đã chọn giọng đọc",
+            "muse": "Đã gửi cho MUSE, video sẽ về sau vài phút",
             "restore": "Đã khôi phục, video chờ duyệt", "platforms": "Đã thêm vào lịch đăng", "settings": "Đã lưu và áp dụng ngay"}
 
 
@@ -147,7 +148,7 @@ def make_handler(service: Service):
                     return self.api(path, json.loads(raw or b"{}"))
                 if not self.same_origin():
                     return
-                if m := re.fullmatch(r"/portal/test/(ai|facebook|instagram|tiktok|tts|telegram)", path):
+                if m := re.fullmatch(r"/portal/test/(ai|facebook|instagram|tiktok|youtube|muse|tts|telegram)", path):
                     ok, message = settings.test_connection(service, m[1])
                     return self.reply(200, {"ok": ok, "message": message})
                 self.form(path, parse_qs(raw.decode(), keep_blank_values=True))
@@ -217,7 +218,7 @@ def make_handler(service: Service):
         def show(self, route):
             query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": portal.schedule,
-                     "assets": portal.assets, "settings": portal.settings_form, "logs": portal.logs,
+                     "assets": portal.assets, "muse": portal.muse_page, "settings": portal.settings_form, "logs": portal.logs,
                      "videos": lambda: portal.videos(query.get("status", ""), query.get("q", "")),
                      "voices": lambda: portal.voice_list(*(query.get(k, "") for k in ("tab", "page", "gender", "q")))}
             if m := re.fullmatch(r"video/(\d{1,12})", route):
@@ -245,6 +246,8 @@ def make_handler(service: Service):
             if path == "/api/import":
                 return self.reply(201, {"id": service.import_video(
                     data["file"], data["caption"], data.get("ai_generated", False))})
+            if path == "/api/muse/tick":
+                return self.reply(200, service.muse_tick())
             if path == "/api/tick":
                 return self.reply(200, service.tick())
             if path == "/api/alert":
@@ -266,6 +269,12 @@ def make_handler(service: Service):
                 service.choose_voice(first.get("voice", ""), first.get("owner", ""), first.get("name", ""))
                 done = "voice"
                 target = "/portal/settings" if first.get("back") == "settings" else "/portal/voices?tab=mine"
+            elif path == "/portal/muse/create":
+                content_id = service.muse_create(first.get("prompt", "").replace("\r\n", "\n"),
+                                                 first.get("seconds", ""),
+                                                 first.get("caption", "").replace("\r\n", "\n"))
+                background(service.muse_submit, content_id)
+                done, target = "muse", "/portal/muse"
             elif path == "/portal/ideas/add":
                 service.add_ideas(first.get("topics", ""), first.get("material", ""))
                 done, target = "add", "/portal/ideas"
@@ -286,8 +295,11 @@ def make_handler(service: Service):
                 elif done == "update":
                     service.update_idea(cid, first.get("topic", ""), first.get("material", ""))
                 elif done == "retry":
-                    if service.retry_content(cid) == "rendering":
+                    state = service.retry_content(cid)
+                    if state == "rendering":
                         background(service.render, cid)
+                    elif state == "muse_wait":
+                        background(service.muse_submit, cid)
                 elif done == "script":
                     service.edit_script(cid, data.get("voiceover", []))
                     background(service.render, cid)

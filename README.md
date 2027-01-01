@@ -11,6 +11,7 @@ AI viết kịch bản, hệ thống tạo giọng đọc và dựng video dọc
 3. [Hướng dẫn triển khai](docs/03-trien-khai.md)
 4. [Kiểm thử](docs/04-kiem-thu.md)
 5. [Portal quản trị](docs/05-portal.md)
+6. [Video MUSE và YouTube](docs/06-muse-youtube.md)
 
 ## Thư mục
 

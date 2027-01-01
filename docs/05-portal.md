@@ -16,6 +16,7 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 | Ảnh nền | `/portal/assets` | Tải lên, xóa ảnh và clip nền |
 | Cấu hình | `/portal/settings` | Khóa API, tài khoản, phong cách nội dung, hạn mức, kiểm tra kết nối |
 | Giọng đọc | `/portal/voices` (mở được ngay trong Cấu hình) | Nghe thử giọng tiếng Việt, lọc, chọn |
+| Video MUSE | `/portal/muse` | Tạo video AI tính phí, xem tiến độ ([chi tiết](06-muse-youtube.md)) |
 | Nhật ký | `/portal/logs` | Ai làm gì, lỗi gì, lúc nào |
 
 ## 3. Luồng chính

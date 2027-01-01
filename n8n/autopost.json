@@ -103,6 +103,54 @@
       }
     },
     {
+      "id": "Mỗi 1 phút",
+      "name": "Mỗi 1 phút",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        720
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "Lấy video MUSE",
+      "name": "Lấy video MUSE",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        720
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://app:8000/api/muse/tick",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {
+          "timeout": 900000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "autopostApiCred",
+          "name": "Autopost API"
+        }
+      }
+    },
+    {
       "id": "Khi lỗi",
       "name": "Khi lỗi",
       "type": "n8n-nodes-base.errorTrigger",
@@ -159,6 +207,17 @@
         [
           {
             "node": "Đăng bài đến hạn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mỗi 1 phút": {
+      "main": [
+        [
+          {
+            "node": "Lấy video MUSE",
             "type": "main",
             "index": 0
           }

@@ -4,7 +4,7 @@ import os
 import re
 import threading
 
-from . import ai, settings, video, voices
+from . import ai, muse, settings, video, voices
 from .core import ApiError, Config, DB, notify, now
 from .platforms import ADAPTERS
 
@@ -67,6 +67,7 @@ class Service:
         settings.apply(cfg, settings.load(cfg))  # cấu hình lưu từ web ghi đè .env
         self.render_lock = threading.Lock()
         self.tick_lock = threading.Lock()
+        self.muse_lock = threading.Lock()
 
     # --- ý tưởng và kịch bản ---
 
@@ -171,6 +172,8 @@ class Service:
     def retry_content(self, content_id):
         """failed -> dựng lại nếu đã có kịch bản, ngược lại quay về ý tưởng."""
         content = self.get(content_id)
+        if content["script"] and "muse" in json.loads(content["script"]):
+            return self.muse_retry(content_id)
         has_scenes = bool(content["script"]) and "scenes" in json.loads(content["script"])
         if content["script"] and not has_scenes:
             raise Rejected("video nhập sẵn bị lỗi: hãy tải file lên lại")
@@ -229,6 +232,9 @@ class Service:
         """Gọi lúc khởi động: việc viết kịch bản dở quay về hàng chờ."""
         self.db.run("update content set status='idea', scripted_at=null where status='scripting'")
         self.db.run("delete from content where status='rendering_import'")
+        # Dừng đúng lúc đang gửi lệnh tính tiền: không biết MUSE đã nhận chưa, không được gửi lại.
+        self.db.run("update content set status='failed', error=? where status='muse_sending'",
+                    "Dừng giữa chừng khi gửi lệnh MUSE. Kiểm tra dev.meta.ai trước khi tạo lại")
 
     def pending_renders(self):
         return [r["id"] for r in self.db.all("select id from content where status='rendering'")]
@@ -254,6 +260,126 @@ class Service:
         self.db.update("content", content_id, video=name, status="review")
         self.announce(content_id)
         return content_id
+
+    # --- video MUSE (tính tiền theo giây) ---
+
+    def muse_create(self, prompt, seconds, caption):
+        prompt, caption = prompt.strip(), caption.strip()
+        if not prompt or len(prompt) > 4000:
+            raise Rejected("mô tả video cần 1-4000 ký tự")
+        if not str(seconds).isdigit() or not muse.MIN_SECONDS <= int(seconds) <= muse.MAX_SECONDS:
+            raise Rejected(f"độ dài từ {muse.MIN_SECONDS} đến {muse.MAX_SECONDS} giây")
+        if error := caption_errors(caption):
+            raise Rejected(error)
+        script = {"muse": {"seconds": int(seconds)}, "captions": {p: caption for p in ADAPTERS}}
+        with self.db.tx() as c:
+            c.execute("begin immediate")
+            self.muse_quota(c)
+            content_id = c.execute(
+                "insert into content(topic,material,script,status,created_at) values(?,?,?,'muse_wait',?)",
+                (prompt.splitlines()[0][:200], prompt, json.dumps(script, ensure_ascii=False), now())).lastrowid
+            c.execute("insert into muse(content_id,sent_at) values(?,?)", (content_id, now()))
+        self.log(f"Đặt video MUSE {seconds}s", content_id)
+        return content_id
+
+    def muse_quota(self, c):
+        if not self.cfg.muse_key:
+            raise Rejected("chưa nhập khóa MUSE trong Cấu hình")
+        used = c.execute("select count(*) from muse where sent_at>?", (now() - DAY,)).fetchone()[0]
+        if used >= self.cfg.muse_max:
+            raise Rejected(f"đã đạt {self.cfg.muse_max} video MUSE trong 24 giờ (đổi trong Cấu hình)")
+
+    def muse_retry(self, content_id):
+        """Đã có mã video còn dùng được thì chỉ hỏi lại (miễn phí), không thì đặt mới (tính phí)."""
+        with self.db.tx() as c:
+            c.execute("begin immediate")
+            if not c.execute("select 1 from content where id=? and status='failed'", (content_id,)).fetchone():
+                raise Rejected("chỉ thử lại được nội dung đang lỗi")
+            row = c.execute("select * from muse where content_id=? order by id desc limit 1", (content_id,)).fetchone()
+            if row and row["video_id"] and not row["dead"]:
+                status = "muse_running"
+                c.execute("update muse set watch_at=? where id=?", (now(), row["id"]))
+            else:
+                status = "muse_wait"
+                self.muse_quota(c)
+                c.execute("insert into muse(content_id,sent_at) values(?,?)", (content_id, now()))
+            c.execute("update content set status=?, error=null where id=?", (status, content_id))
+        return status
+
+    def muse_submit(self, content_id):
+        """Gửi lệnh tạo đúng một lần."""
+        if not self.db.run("update content set status='muse_sending' where id=? and status='muse_wait'", content_id):
+            return
+        content = self.get(content_id)
+        row = self.db.one("select * from muse where content_id=? order by id desc limit 1", content_id)
+        try:
+            video_id = muse.create(self.cfg, content["material"], json.loads(content["script"])["muse"]["seconds"])
+        except Exception as exc:
+            if re.search(r"-> 4\d\d", str(exc)):  # bị từ chối rõ ràng: không mất tiền, không tính hạn mức
+                self.db.run("delete from muse where id=?", row["id"])
+                self.fail_content(content_id, f"MUSE từ chối: {exc}")
+            else:
+                self.fail_content(content_id, "Không rõ MUSE đã nhận lệnh chưa. Kiểm tra dev.meta.ai "
+                                  f"trước khi tạo lại, kẻo tính tiền hai lần. ({exc})")
+            return
+        self.db.update("muse", row["id"], video_id=video_id, watch_at=now())
+        self.db.update("content", content_id, status="muse_running", error=None)
+
+    def muse_tick(self):
+        """n8n gọi định kỳ: gửi lệnh còn chờ, lấy video đã xong."""
+        if not self.muse_lock.acquire(blocking=False):
+            return {"busy": True}
+        try:
+            self.db.run("insert or replace into kv(key,value) values('last_muse_tick',?)", str(now()))
+            for row in self.db.all("select id from content where status='muse_wait' order by id"):
+                self.muse_submit(row["id"])
+            running = [r["id"] for r in self.db.all("select id from content where status='muse_running' order by id")]
+            return {"jobs": [{"id": i, "status": self.muse_check(i)} for i in running]}
+        finally:
+            self.muse_lock.release()
+
+    def muse_check(self, content_id):
+        row = self.db.one("select * from muse where content_id=? order by id desc limit 1", content_id)
+        late = now() - row["watch_at"]
+
+        def dead(message):
+            self.db.update("muse", row["id"], dead=1)
+            self.fail_content(content_id, message)
+            return "failed"
+
+        def wait(message, limit):
+            if late > limit:
+                self.fail_content(content_id, f"Quá thời gian chờ MUSE. Bấm Kiểm tra lại. {message}")
+                return "failed"
+            self.db.update("content", content_id, error=message[:1000] or None)
+            return "running"
+
+        try:
+            res = muse.status(self.cfg, row["video_id"])
+            state = res.get("status")
+            if state == "failed":
+                error = res.get("error") or {}
+                return dead(f"MUSE tạo video lỗi: {error.get('code')} {error.get('message', '')}")
+            if state != "completed":
+                return wait("", 3600)
+            inbox = self.cfg.data / "inbox"
+            inbox.mkdir(parents=True, exist_ok=True)
+            temp = inbox / f"muse-{content_id}.mp4"
+            try:
+                muse.download(self.cfg, row["video_id"], temp)
+                try:
+                    name = video.publish_file(self.cfg, temp, content_id)
+                except RuntimeError as exc:
+                    return dead(str(exc))
+            finally:
+                temp.unlink(missing_ok=True)
+        except ApiError as exc:
+            if "-> 404" in str(exc):
+                return dead("MUSE không còn video này (chỉ giữ 30 ngày)")
+            return wait(str(exc), 86400)
+        self.db.update("content", content_id, video=name, status="review", error=None)
+        self.announce(content_id)
+        return "review"
 
     def get(self, content_id):
         row = self.db.one("select * from content where id=?", content_id)

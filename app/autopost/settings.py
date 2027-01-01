@@ -9,6 +9,7 @@ import re
 
 from .core import ApiError, request
 from .platforms import tiktok_token
+from .youtube import token as youtube_token
 
 # khóa .env -> (thuộc tính Config, nhãn, loại, mẫu hợp lệ, gợi ý)
 ID = r"[0-9]{3,30}"
@@ -21,6 +22,15 @@ FIELDS = {
     "TIKTOK_CLIENT_KEY": ("tiktok_key", "Client key", "text", r"[\w-]{5,100}", ""),
     "TIKTOK_CLIENT_SECRET": ("tiktok_secret", "Client secret", "secret", TOKEN, ""),
     "TIKTOK_REFRESH_TOKEN": ("tiktok_refresh", "Refresh token", "secret", TOKEN, "Scope video.upload"),
+    "YOUTUBE_CLIENT_ID": ("youtube_id", "Client ID", "text", r"[\w.-]{10,200}", "OAuth client trong Google Cloud"),
+    "YOUTUBE_CLIENT_SECRET": ("youtube_secret", "Client secret", "secret", TOKEN, ""),
+    "YOUTUBE_REFRESH_TOKEN": ("youtube_refresh", "Refresh token", "secret", TOKEN, "Scope youtube.upload"),
+    "YOUTUBE_PRIVACY": ("youtube_privacy", "Chế độ hiển thị", "select", r"public|unlisted|private", ""),
+    "YOUTUBE_MADE_FOR_KIDS": ("youtube_kids", "Nội dung dành cho trẻ em", "select", r"no|yes",
+                              "Khai báo bắt buộc của YouTube, chọn đúng với kênh"),
+    "YOUTUBE_DAILY_CAP": ("youtube", "YouTube mỗi ngày", "number", r"[0-9]{1,2}", ""),
+    "MUSE_API_KEY": ("muse_key", "Meta Model API key", "secret", TOKEN, "Tạo tại dev.meta.ai"),
+    "MUSE_MAX_PER_DAY": ("muse_max", "Video MUSE mỗi ngày", "number", r"[0-9]{1,2}", "Trần chi phí"),
     "ANTHROPIC_API_KEY": ("ai_key", "Claude API key", "secret", TOKEN, "Tạo tại platform.claude.com"),
     "AI_MODEL": ("ai_model", "Mô hình viết kịch bản", "select",
                  r"claude-(opus-5-6|sonnet-5-6|haiku-5-5)", "Opus tốt nhất; Sonnet, Haiku rẻ hơn"),
@@ -38,19 +48,23 @@ FIELDS = {
     "IG_DAILY_CAP": ("instagram", "Instagram mỗi ngày", "number", r"[0-9]{1,2}", ""),
     "TIKTOK_DAILY_CAP": ("tiktok", "TikTok mỗi ngày", "number", r"[0-9]{1,2}", "Tối đa 5 nháp chưa đăng"),
 }
-CAPS = {"FB_DAILY_CAP": 30, "IG_DAILY_CAP": 50, "TIKTOK_DAILY_CAP": 5}
+CAPS = {"FB_DAILY_CAP": 30, "IG_DAILY_CAP": 50, "TIKTOK_DAILY_CAP": 5, "YOUTUBE_DAILY_CAP": 50}
 CHOICES = {"AI_MODEL": ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
-           "AUTO_GENERATE": ["on", "off"]}
+           "AUTO_GENERATE": ["on", "off"], "YOUTUBE_PRIVACY": ["public", "unlisted", "private"],
+           "YOUTUBE_MADE_FOR_KIDS": ["no", "yes"]}
 GROUPS = [
     ("ai", "AI viết kịch bản", "#d97706",
      ["ANTHROPIC_API_KEY", "AI_MODEL", "SCRIPT_STYLE", "VIDEO_SECONDS", "AUTO_GENERATE"]),
     ("facebook", "Facebook", "#1877f2", ["FB_PAGE_ID", "FB_PAGE_TOKEN", "GRAPH_API_VERSION"]),
     ("instagram", "Instagram", "#d6249f", ["IG_USER_ID"]),
     ("tiktok", "TikTok", "#fe2c55", ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "TIKTOK_REFRESH_TOKEN"]),
+    ("youtube", "YouTube", "#ff0033", ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN",
+                                       "YOUTUBE_PRIVACY", "YOUTUBE_MADE_FOR_KIDS"]),
+    ("muse", "Video MUSE", "#0064e0", ["MUSE_API_KEY", "MUSE_MAX_PER_DAY"]),
     ("tts", "Giọng đọc", "#7c3aed", ["ELEVENLABS_API_KEY", "TTS_VOICE_ID", "TTS_MODEL"]),
     ("telegram", "Telegram", "#0ea5e9", ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]),
     ("limits", "Hạn mức 24 giờ", "#059669",
-     ["MAX_VIDEOS_PER_DAY", "FB_DAILY_CAP", "IG_DAILY_CAP", "TIKTOK_DAILY_CAP"]),
+     ["MAX_VIDEOS_PER_DAY", "FB_DAILY_CAP", "IG_DAILY_CAP", "TIKTOK_DAILY_CAP", "YOUTUBE_DAILY_CAP"]),
 ]
 
 
@@ -107,6 +121,8 @@ def save(service, form):
         apply(service.cfg, changes)
         if any(k.startswith("TIKTOK_") for k in changes):
             service.db.run("delete from kv where key in ('tiktok_access','tiktok_expires')")
+        if any(k.startswith("YOUTUBE_") for k in changes):
+            service.db.run("delete from kv where key in ('youtube_access','youtube_expires')")
     return []
 
 
@@ -130,6 +146,13 @@ def test_connection(service, name):
         if name == "tiktok" and "tiktok" in cfg.enabled_platforms():
             tiktok_token(service)
             return True, "Token TikTok hợp lệ"
+        if name == "youtube" and "youtube" in cfg.enabled_platforms():
+            youtube_token(service)
+            return True, "Token YouTube hợp lệ"
+        if name == "muse" and cfg.muse_key:
+            request("GET", f"{cfg.muse_base}/v1/videos?limit=1", timeout=20,
+                    headers={"Authorization": f"Bearer {cfg.muse_key}"})
+            return True, "Khóa MUSE hợp lệ (kiểm tra này không mất phí)"
         if name == "tts" and cfg.tts_key and cfg.tts_voice:
             voice = request("GET", f"{cfg.tts_base}/v1/voices/{cfg.tts_voice}",
                             headers={"xi-api-key": cfg.tts_key}, timeout=20)
@@ -145,15 +168,8 @@ def test_connection(service, name):
         return False, "Phản hồi thiếu dữ liệu, kiểm tra lại ID"
 
 
-def _ready(cfg, name):
-    enabled = cfg.enabled_platforms()
-    return {"tts": bool(cfg.tts_key and cfg.tts_voice),
-            "telegram": bool(cfg.telegram_token and cfg.telegram_chat),
-            "limits": True}.get(name, name in enabled)
-
-
 def ready(cfg, name):
-    return {"ai": bool(cfg.ai_key), "tts": bool(cfg.tts_key and cfg.tts_voice),
+    return {"ai": bool(cfg.ai_key), "muse": bool(cfg.muse_key), "tts": bool(cfg.tts_key and cfg.tts_voice),
             "telegram": bool(cfg.telegram_token and cfg.telegram_chat),
             "limits": True}.get(name, name in cfg.enabled_platforms())
 
