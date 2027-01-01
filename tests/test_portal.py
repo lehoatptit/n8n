@@ -404,10 +404,10 @@ class PortalTest(Base):
         import re
         self.approved(["facebook"], at=now() + 3600)
         self.svc.add_idea("ý")
-        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets",
+        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets", "/portal/voices",
                  "/portal/settings", "/portal/logs", "/portal/video/1", "/portal/video/2"]
-        routes = re.compile(r"/portal(/(ideas|videos|schedule|assets|settings|logs|video/\d+))?")
-        posts = re.compile(r"/portal/(settings|logout|ideas/add|assets/delete|video/\d+/(write|delete|update|retry|"
+        routes = re.compile(r"/portal(/(ideas|videos|schedule|assets|voices|settings|logs|video/\d+))?")
+        posts = re.compile(r"/portal/(settings|logout|ideas/add|assets/delete|voices/choose|video/\d+/(write|delete|update|retry|"
                            r"script|approve|reject|back|restore|platforms)|job/\d+/(now|reschedule|cancel|restore|"
                            r"published|retry|caption|confirm))")
         for path in pages:
@@ -416,6 +416,64 @@ class PortalTest(Base):
                 self.assertTrue(routes.fullmatch(href), f"{path}: {href}")
             for action in re.findall(r'method="post" action="([^"]+)"', page):
                 self.assertTrue(posts.fullmatch(action), f"{path}: {action}")
+    # --- chọn giọng đọc ---
+
+    def test_voice_library_lists_vietnamese_with_preview(self):
+        page = self.view("/portal/voices?gender=female&q=Yen&page=1")
+        self.assertEqual({k: self.fake.voice_query[k] for k in ("language", "gender", "search", "page")},
+                         {"language": "vi", "gender": "female", "search": "Yen", "page": "1"})
+        self.assertIn("https://cdn.example/vi.mp3", page)
+        self.assertNotIn("Bao Yen <b>", page)
+        self.assertNotIn("javascript:", page)
+        self.assertIn("cần gói trả phí", page)
+        self.assertIn("page=2", page)
+        self.assertIn("Giọng tôi", self.view("/portal/voices?tab=mine"))
+        self.view("/portal/voices?page=abc&gender=x")
+
+    def test_choose_voice_from_library_and_own(self):
+        self.post("/portal/voices/choose", {"voice": "lib1", "owner": "own1", "name": "Bao Yen"})
+        self.assertEqual((self.cfg.tts_voice, self.fake.count("voice_add")), ("added1", 1))
+        self.post("/portal/voices/choose", {"voice": "mine1", "owner": "", "name": "Giọng tôi"})
+        self.assertEqual((self.cfg.tts_voice, self.fake.count("voice_add")), ("mine1", 1))
+        self.assertIn("Đang dùng", self.view("/portal/voices?tab=mine"))
+        self.assertEqual(Service(type(self.cfg)({"DATA_DIR": str(self.dir)})).cfg.tts_voice, "mine1")
+
+    def test_choose_voice_failures_keep_old_voice(self):
+        old = self.cfg.tts_voice
+        self.fake.faults["voice_add"] = 401
+        self.post("/portal/voices/choose", {"voice": "lib1", "owner": "own1", "name": "x"})
+        self.assertIn("gói trả phí", self.toast())
+        for bad in ({"voice": "../../v1/x"}, {"voice": "a", "owner": "b/c"}, {"voice": ""}):
+            self.post("/portal/voices/choose", bad)
+        self.assertEqual(self.cfg.tts_voice, old)
+
+    def test_picker_lives_in_settings_and_returns_there(self):
+        self.assertIn("data-picker", self.view("/portal/settings"))
+        self.assertIn('id="voice-picker"', self.view("/portal/voices"))
+        data = urllib.parse.urlencode({"voice": "mine1", "back": "settings"}).encode()
+        conn = __import__("http.client").client.HTTPConnection(urllib.parse.urlsplit(self.url).netloc, timeout=10)
+        conn.request("POST", "/portal/voices/choose", data, {"Cookie": self.session(), "Origin": self.url})
+        self.assertEqual(conn.getresponse().getheader("Location"), "/portal/settings")
+        conn.close()
+        self.cfg.tts_key = ""
+        self.assertNotIn('href="/portal/voices" data-picker', self.view("/portal/settings"))
+
+    def test_no_voice_means_no_paid_ai_call(self):
+        self.cfg.tts_voice = ""
+        self.svc.add_idea("a")
+        self.post("/portal/video/1/write", {})
+        self.assertIn("chưa chọn giọng", self.toast())
+        self.assertIsNone(json.loads(self.http("POST", "/api/generate", {})[1])["id"])
+        self.assertEqual((self.svc.get(1)["status"], self.fake.count("ai")), ("idea", 0))
+        self.assertIn('href="/portal/voices"', self.view("/portal"))
+
+    def test_voice_page_errors(self):
+        self.fake.faults["voice_library"] = 401
+        self.assertIn("quyền đọc Voices", self.view("/portal/voices"))
+        self.fake.faults["voice_library"] = 500
+        self.assertIn("Không lấy được", self.view("/portal/voices"))
+        self.cfg.tts_key = ""
+        self.assertIn("API key", self.view("/portal/voices"))
 
 del Base  # lớp nền không có test
 

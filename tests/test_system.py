@@ -69,6 +69,20 @@ class Fake:
         if path == "/v1/messages":
             key, data = "ai", llm()
             self.ai_request = json.loads(body)
+        elif path == "/v1/shared-voices":
+            self.voice_query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(h.path).query))
+            key, data = "voice_library", {"has_more": True, "voices": [
+                {"voice_id": "lib1", "public_owner_id": "own1", "name": "Bao Yen <b>", "gender": "female",
+                 "accent": "northern", "free_users_allowed": False, "preview_url": "https://cdn.example/en.mp3",
+                 "verified_languages": [{"language": "vi", "model_id": "eleven_flash_v2_5",
+                                         "preview_url": "https://cdn.example/vi.mp3"}]},
+                {"voice_id": "lib2", "public_owner_id": "own2", "name": "Xấu", "preview_url": "javascript:alert(1)"}]}
+        elif path == "/v2/voices":
+            key, data = "voice_mine", {"has_more": False, "voices": [
+                {"voice_id": "mine1", "name": "Giọng tôi", "labels": {"gender": "male"},
+                 "preview_url": "https://cdn.example/me.mp3"}]}
+        elif path.startswith("/v1/voices/add/"):
+            key, data = "voice_add", {"voice_id": "added1"}
         elif path.startswith("/v1/models/"):
             key, data = "ai_model", {"id": path.rsplit("/", 1)[1]}
         elif "text-to-speech" in path:

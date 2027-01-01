@@ -20,7 +20,7 @@ MAX_UPLOAD = 200_000_000
 MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch bản, trang sẽ tự cập nhật",
             "delete": "Đã xóa", "update": "Đã lưu ý tưởng", "retry": "Đang thử lại",
             "script": "Đang dựng lại video", "approve": "Đã duyệt và lên lịch", "reject": "Đã từ chối",
-            "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng",
+            "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng", "voice": "Đã chọn giọng đọc",
             "restore": "Đã khôi phục, video chờ duyệt", "platforms": "Đã thêm vào lịch đăng", "settings": "Đã lưu và áp dụng ngay"}
 
 
@@ -218,7 +218,8 @@ def make_handler(service: Service):
             query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": portal.schedule,
                      "assets": portal.assets, "settings": portal.settings_form, "logs": portal.logs,
-                     "videos": lambda: portal.videos(query.get("status", ""), query.get("q", ""))}
+                     "videos": lambda: portal.videos(query.get("status", ""), query.get("q", "")),
+                     "voices": lambda: portal.voice_list(*(query.get(k, "") for k in ("tab", "page", "gender", "q")))}
             if m := re.fullmatch(r"video/(\d{1,12})", route):
                 try:
                     active, (title, body, refresh) = "videos", portal.detail(int(m[1]))
@@ -261,6 +262,10 @@ def make_handler(service: Service):
                     raise Rejected("chưa lưu, sai định dạng: " + ", ".join(errors))
                 service.log("Đổi cấu hình")
                 done, target = "settings", "/portal/settings"
+            elif path == "/portal/voices/choose":
+                service.choose_voice(first.get("voice", ""), first.get("owner", ""), first.get("name", ""))
+                done = "voice"
+                target = "/portal/settings" if first.get("back") == "settings" else "/portal/voices?tab=mine"
             elif path == "/portal/ideas/add":
                 service.add_ideas(first.get("topics", ""), first.get("material", ""))
                 done, target = "add", "/portal/ideas"

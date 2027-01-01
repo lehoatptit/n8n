@@ -4,7 +4,7 @@ import os
 import re
 import threading
 
-from . import ai, settings, video
+from . import ai, settings, video, voices
 from .core import ApiError, Config, DB, notify, now
 from .platforms import ADAPTERS
 
@@ -130,6 +130,8 @@ class Service:
         """Giữ chỗ một ý tưởng cụ thể (bấm tay), vẫn trong trần chi phí ngày."""
         if not self.cfg.ai_key:
             raise Rejected("chưa nhập khóa Claude API trong Cấu hình")
+        if not settings.ready(self.cfg, "tts"):
+            raise Rejected("chưa chọn giọng đọc: vào Cấu hình, mục Giọng đọc")
         with self.db.tx() as c:
             c.execute("begin immediate")
             used = c.execute("select count(*) from content where scripted_at>?", (now() - DAY,)).fetchone()[0]
@@ -141,7 +143,7 @@ class Service:
 
     def auto_claim(self):
         """n8n gọi định kỳ. Trả về id đã giữ chỗ hoặc None."""
-        if self.cfg.auto_generate != "on" or not self.cfg.ai_key:
+        if self.cfg.auto_generate != "on" or not self.cfg.ai_key or not settings.ready(self.cfg, "tts"):
             return None
         return self.next_idea().get("id")
 
@@ -395,6 +397,23 @@ class Service:
             raise Rejected("không tìm thấy file")
         target.unlink()
         self.log(f"Xóa ảnh nền: {name}")
+
+    def choose_voice(self, voice_id, owner="", name=""):
+        """Chọn giọng đọc; giọng thư viện được thêm vào tài khoản trước."""
+        if not self.cfg.tts_key:
+            raise Rejected("chưa nhập ElevenLabs API key")
+        if not voices.ID.fullmatch(voice_id) or (owner and not voices.ID.fullmatch(owner)):
+            raise Rejected("giọng không hợp lệ")
+        if owner:
+            try:
+                voice_id = voices.add(self.cfg, owner, voice_id, name)
+            except (ApiError, KeyError) as exc:
+                self.log(f"Không thêm được giọng: {exc}", level="error")
+                raise Rejected("ElevenLabs không cho thêm giọng này (giọng thư viện thường cần gói trả phí). "
+                               f"Chi tiết ở Nhật ký") from None
+        if settings.save(self, {"TTS_VOICE_ID": voice_id}):
+            raise Rejected("mã giọng không đúng định dạng")
+        self.log(f"Chọn giọng đọc: {name or voice_id}")
 
     def resolve(self, job_id, action):
         """Người quyết định cho job needs_check hoặc failed."""

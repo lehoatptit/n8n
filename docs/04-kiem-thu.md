@@ -8,7 +8,7 @@ Lệnh chạy:
 python -m unittest discover -s tests -v
 ```
 
-Kết quả: **60/60 đạt**. Các vai BA, kiến trúc sư, dev và tester đều do cùng một trợ lý AI thực hiện, nên đây không phải kiểm thử độc lập.
+Kết quả: **66/66 đạt**. Các vai BA, kiến trúc sư, dev và tester đều do cùng một trợ lý AI thực hiện, nên đây không phải kiểm thử độc lập.
 
 ## Phạm vi đã kiểm
 

@@ -15,6 +15,7 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 | Lịch đăng | `/portal/schedule` | Đăng ngay, đổi giờ, hủy, khôi phục |
 | Ảnh nền | `/portal/assets` | Tải lên, xóa ảnh và clip nền |
 | Cấu hình | `/portal/settings` | Khóa API, tài khoản, phong cách nội dung, hạn mức, kiểm tra kết nối |
+| Giọng đọc | `/portal/voices` (mở được ngay trong Cấu hình) | Nghe thử giọng tiếng Việt, lọc, chọn |
 | Nhật ký | `/portal/logs` | Ai làm gì, lỗi gì, lúc nào |
 
 ## 3. Luồng chính
@@ -55,6 +56,8 @@ Sau khi duyệt, trạng thái hiển thị suy ra từ các bài đăng, theo t
 | BR23 | Mỗi nội dung chỉ có một bài đăng trên mỗi nền tảng |
 | BR24 | Chỉ sửa caption khi bài đang chờ và chưa gửi gì lên nền tảng |
 | BR25 | Bài của nền tảng chưa cấu hình được giữ lại, không tính là lỗi |
+| BR26 | Chưa chọn giọng đọc thì không gọi AI viết kịch bản, để khỏi tốn phí vô ích |
+| BR27 | Chọn giọng thư viện thì thêm vào tài khoản ElevenLabs trước; thêm không được thì giữ giọng cũ |
 
 ## 5. Quyết định kiến trúc
 

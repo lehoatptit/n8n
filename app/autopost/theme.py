@@ -10,6 +10,7 @@ ICONS = {
     "list": "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
     "eye": "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
     "check": "M4 12l5 5L20 6",
+    "mic": "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
     "inbox": "M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5",
 }
 
@@ -68,7 +69,7 @@ h1{margin:0;font-size:27px;letter-spacing:-.4px}h2{font-size:16px;margin:0}.top 
 .badge.info{background:rgba(14,165,233,.16);color:#0ea5e9}.badge.busy{background:rgba(99,102,241,.18);color:var(--brand);animation:pulse 1.3s infinite}
 .pf{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:7px;color:#fff;background:#64748b;margin-right:4px}
 .pf.facebook{background:#1877f2}.pf.instagram{background:linear-gradient(45deg,#f59e0b,#e1306c,#833ab4)}.pf.tiktok{background:#111827;border:1px solid #374151}
-.toolbar{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px}.tabs{display:flex;gap:6px;flex-wrap:wrap}
 .tab{display:flex;gap:7px;align-items:center;padding:7px 14px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--text);text-decoration:none;font-size:13.5px;transition:transform .15s,border-color .2s}
 .tab:hover{transform:translateY(-2px);border-color:var(--brand)}.tab.here{background:linear-gradient(120deg,#4f46e5,#9333ea);border-color:transparent;color:#fff}.tab em{background:rgba(148,163,184,.3);color:inherit}
 .search input{min-width:230px;margin:0}
@@ -87,7 +88,7 @@ fieldset{border:1px solid var(--line);border-radius:14px;margin:0 0 12px;padding
 .btn.primary{background:linear-gradient(120deg,#4f46e5,#9333ea 60%,#db2777);color:#fff;border:0;box-shadow:0 6px 18px rgba(147,51,234,.32)}.btn.danger{color:#ef4444;border-color:rgba(239,68,68,.4)}
 .inline{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0}.inline input[type=datetime-local]{width:auto;margin:0;padding:8px}
 details{margin-top:6px}summary{cursor:pointer;font-size:13px;color:var(--brand)}.caption{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}details .btn{margin-top:6px}
-video{max-width:100%}.card>video{display:block;width:100%;max-height:72vh;border-radius:13px;background:#000}progress{width:100%;margin-bottom:10px;accent-color:var(--brand)}
+video{max-width:100%}.tiles.wide{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}.voice audio{width:100%;height:38px}.voice.using{border-color:#10b981;box-shadow:0 0 0 2px rgba(16,185,129,.35)}.search select{width:auto;margin:0}.search.inline input{width:200px;min-width:0}.search.inline{flex-wrap:wrap}.card>video{display:block;width:100%;max-height:72vh;border-radius:13px;background:#000}progress{width:100%;margin-bottom:10px;accent-color:var(--brand)}
 .alert{padding:10px 13px;border-radius:11px;background:rgba(239,68,68,.12);overflow-wrap:anywhere}.bad{color:#ef4444}
 .spinner{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--brand);animation:spin .8s linear infinite}.spinner.big{width:52px;height:52px;border-width:5px;margin:auto}.making{text-align:center;padding:40px 10px}
 .masonry{columns:2 380px;column-gap:18px}.masonry .card{break-inside:avoid;animation:none}
@@ -97,7 +98,7 @@ video{max-width:100%}.card>video{display:block;width:100%;max-height:72vh;border
 .toast{position:fixed;top:16px;right:16px;max-width:min(420px,90vw);z-index:30;color:#fff;background:linear-gradient(120deg,#059669,#10b981);padding:13px 18px;border-radius:13px;box-shadow:0 14px 34px rgba(0,0,0,.3);animation:slide .35s both,fade .4s 6s forwards}
 .toast.error{background:linear-gradient(120deg,#b91c1c,#ef4444);animation:slide .35s both}
 dialog{border:1px solid var(--line);border-radius:18px;padding:22px;width:min(400px,90vw);background:var(--card);color:var(--text);box-shadow:0 30px 80px rgba(0,0,0,.45)}
-dialog[open]{animation:rise .25s both}dialog::backdrop{background:rgba(5,8,20,.65);backdrop-filter:blur(4px)}dialog div{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+dialog.picker{width:min(960px,94vw);max-height:88vh;overflow:auto}dialog.picker>div{display:block;margin:0}dialog.picker>button{float:right}dialog[open]{animation:rise .25s both}dialog::backdrop{background:rgba(5,8,20,.65);backdrop-filter:blur(4px)}#ask div{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
 @keyframes rise{from{opacity:0;transform:translateY(14px)}}@keyframes slide{from{opacity:0;transform:translateX(30px)}}@keyframes fade{to{opacity:0;visibility:hidden}}
 @keyframes pulse{50%{opacity:.45}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes beat{50%{transform:scale(1.08)}}@keyframes grow{from{transform:scaleX(0)}}
 @keyframes float{50%{transform:translateY(-6px)}}@keyframes nudge{50%{transform:translateX(3px)}}@keyframes ping{0%{box-shadow:0 0 0 0 rgba(139,92,246,.6)}100%{box-shadow:0 0 0 12px rgba(139,92,246,0)}}
@@ -117,6 +118,7 @@ ask.addEventListener('click',e=>{const v=e.target.value;if(!v)return;ask.close()
 document.querySelectorAll('form[method=post]').forEach(f=>f.addEventListener('submit',e=>{
  if(f.dataset.confirm&&!f.dataset.ok){e.preventDefault();pending=f;ask.querySelector('p').textContent=f.dataset.confirm;ask.showModal();return}
  const b=f.querySelector('button.btn:not([type=button])');if(b)setTimeout(()=>b.disabled=true,0)}));
+document.addEventListener('play',e=>{if(e.target.tagName==='AUDIO')document.querySelectorAll('audio').forEach(a=>{if(a!==e.target)a.pause()})},true);
 document.querySelectorAll('.eye').forEach(b=>b.onclick=()=>{const i=b.previousElementSibling,s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Ẩn':'Hiện'});
 document.querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{const o=b.nextElementSibling;b.disabled=true;o.className='result';o.textContent='Đang kiểm tra…';
  try{const d=await(await fetch('/portal/test/'+b.dataset.test,{method:'POST'})).json();o.className='result '+(d.ok?'ok':'bad');o.textContent=d.message||d.error}
@@ -135,4 +137,16 @@ document.querySelectorAll('form[data-upload]').forEach(f=>f.addEventListener('su
  x.onerror=()=>{alert('Mất kết nối khi tải lên');btn.disabled=false};x.send(file)}));
 if(document.body.dataset.refresh)setInterval(()=>{const playing=[...document.querySelectorAll('.card>video')].some(v=>!v.paused);
  if(!dirty&&!playing&&!ask.open&&!document.hidden)location.reload()},5000);
+const link=document.querySelector('[data-picker]');
+if(link){const box=document.createElement('dialog');box.className='picker';box.innerHTML='<button type="button" class="btn">Đóng</button><h2>Chọn giọng đọc</h2><div></div>';document.body.append(box);
+ const area=box.querySelector('div');
+ const load=async url=>{area.innerHTML='<div class="making"><div class="spinner big"></div></div>';
+  try{const page=new DOMParser().parseFromString(await(await fetch(url)).text(),'text/html'),part=page.getElementById('voice-picker');
+   if(!part){location.href=url;return}area.replaceChildren(part)}catch(e){area.textContent='Không tải được danh sách giọng.'}};
+ link.onclick=e=>{e.preventDefault();box.showModal();load(link.href)};
+ box.firstElementChild.onclick=()=>box.close();box.addEventListener('close',()=>box.querySelectorAll('audio').forEach(a=>a.pause()));
+ box.addEventListener('click',e=>{const a=e.target.closest('a[href^="/portal/voices"]');if(a){e.preventDefault();load(a.href)}});
+ box.addEventListener('submit',e=>{const f=e.target;if(f.method==='get'){e.preventDefault();load('/portal/voices?'+new URLSearchParams(new FormData(f)));return}
+  if(dirty&&!confirm('Các ô cấu hình chưa lưu sẽ mất. Vẫn đổi giọng?')){e.preventDefault();return}
+  const back=document.createElement('input');back.type='hidden';back.name='back';back.value='settings';f.append(back)});}
 </script></body></html>"""

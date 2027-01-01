@@ -2,9 +2,10 @@
 import html
 import json
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 
-from . import settings, video
-from .core import now
+from . import settings, video, voices
+from .core import ApiError, now
 from .service import stage
 from .theme import ICONS, SHELL
 
@@ -18,7 +19,8 @@ TONE = {"review": "warn", "needs_check": "warn", "inbox": "warn", "failed": "bad
         "scripting": "busy", "rendering": "busy", "working": "busy"}
 BUSY = ("scripting", "rendering", "working")
 NAV = [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("videos", "Video", "film"),
-       ("schedule", "Lịch đăng", "calendar"), ("assets", "Ảnh nền", "image"), ("settings", "Cấu hình", "gear"),
+       ("schedule", "Lịch đăng", "calendar"), ("assets", "Ảnh nền", "image"), ("voices", "Giọng đọc", "mic"),
+       ("settings", "Cấu hình", "gear"),
        ("logs", "Nhật ký", "list")]
 PLATFORMS = ("facebook", "instagram", "tiktok")
 NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok"}
@@ -129,7 +131,8 @@ class Portal:
         alive = bool(last) and t - float(last["value"]) < 600
         checks = [
             (settings.ready(cfg, "ai"), "Khóa Claude API", "/portal/settings#ai"),
-            (settings.ready(cfg, "tts"), "Giọng đọc ElevenLabs", "/portal/settings#tts"),
+            (settings.ready(cfg, "tts"), "Giọng đọc ElevenLabs",
+             "/portal/voices" if cfg.tts_key else "/portal/settings#tts"),
             (bool(cfg.enabled_platforms()), "Ít nhất một nền tảng đăng bài", "/portal/settings#facebook"),
             (settings.ready(cfg, "telegram"), "Thông báo Telegram", "/portal/settings#telegram"),
             (bool(video.assets(cfg)), "Ảnh hoặc clip nền", "/portal/assets"),
@@ -367,6 +370,59 @@ class Portal:
         library = f'<div class="tiles">{tiles}</div>' if tiles else empty("Chưa có file. Video sẽ dùng nền một màu.")
         return "Ảnh nền", card("Tải lên", upload) + card("Thư viện", library), False
 
+    def voice_list(self, tab="", page="", gender="", q=""):
+        cfg = self.cfg
+        if not cfg.tts_key:
+            return "Giọng đọc", empty("Nhập ElevenLabs API key trong Cấu hình trước.",
+                                      "/portal/settings#tts", "Mở Cấu hình"), False
+        tab = "mine" if tab == "mine" else ""
+        page = int(page) if page.isdigit() and len(page) < 4 else 0
+        gender = gender if gender in ("male", "female") else ""
+        tabs = "".join(f'<a class="tab {"here" if k == tab else ""}" href="/portal/voices{"?tab=" + k if k else ""}">{n}</a>'
+                       for k, n in (("", "Thư viện tiếng Việt"), ("mine", "Giọng của tôi")))
+        search = ""
+        if not tab:
+            options = "".join(f'<option value="{v}"{" selected" if v == gender else ""}>{n}</option>'
+                              for v, n in (("", "Mọi giới tính"), ("female", "Nữ"), ("male", "Nam")))
+            search = (f'<form method="get" action="/portal/voices" class="search inline"><select name="gender">{options}</select>'
+                      f'<input type="search" name="q" value="{esc(q)}" placeholder="Tìm tên giọng…">'
+                      '<button class="btn">Lọc</button></form>')
+        head = f'<div class="toolbar"><nav class="tabs">{tabs}</nav>{search}</div>'
+        try:
+            items, more = voices.mine(cfg) if tab else voices.library(cfg, page, gender, q.strip())
+        except ApiError as exc:
+            message = ("API key chưa có quyền đọc Voices. Vào ElevenLabs, sửa quyền của key rồi thử lại."
+                       if "-> 401" in str(exc) or "-> 403" in str(exc) else "Không lấy được danh sách giọng.")
+            return "Giọng đọc", head + f'<p class="alert bad">{message}<br><small>{esc(exc)[:300]}</small></p>', False
+        tiles = ""
+        names = {"male": "Nam", "female": "Nữ"}
+        for v in items:
+            using = v["id"] == cfg.tts_voice
+            tags = " · ".join(esc(x) for x in (names.get(v["gender"], v["gender"]), v["accent"], v["use"]) if x)
+            paid = ' <span class="badge warn">cần gói trả phí</span>' if v["free"] is False else ""
+            player = (f'<audio controls preload="none" src="{esc(v["preview"])}"></audio>' if v["preview"]
+                      else '<small>Không có đoạn nghe thử</small>')
+            owner = "" if v["added"] else v["owner"]
+            choose = ('<span class="badge ok">✓ Đang dùng</span>' if using else button(
+                "/portal/voices/choose", "Chọn giọng này", "primary", "",
+                f'<input type="hidden" name="voice" value="{esc(v["id"])}">'
+                f'<input type="hidden" name="owner" value="{esc(owner)}">'
+                f'<input type="hidden" name="name" value="{esc(v["name"])}">'))
+            tiles += (f'<div class="tile voice{" using" if using else ""}"><strong>{esc(v["name"])}</strong>'
+                      f"<small>{tags}{paid}</small><small>{esc(v['description'])[:160]}</small>{player}{choose}</div>")
+        grid = f'<div class="tiles wide">{tiles}</div>' if tiles else empty("Không tìm thấy giọng nào.")
+        pages = ""
+        if not tab and (page or more):
+            base = {"gender": gender, "q": q}
+            if page:
+                pages += f'<a class="btn" href="/portal/voices?{esc(urlencode({**base, "page": page - 1}))}">‹ Trước</a>'
+            pages += f'<span class="muted">Trang {page + 1}</span>'
+            if more:
+                pages += f'<a class="btn" href="/portal/voices?{esc(urlencode({**base, "page": page + 1}))}">Sau ›</a>'
+        note = f'<p class="muted">Giọng đang dùng: <b>{esc(cfg.tts_voice) or "chưa chọn"}</b></p>'
+        body = head + note + grid + f'<div class="actions">{pages}</div>'
+        return "Giọng đọc", f'<div id="voice-picker">{body}</div>', False
+
     def settings_form(self):
         cfg, cards, anchors = self.cfg, "", ""
         for name, title, color, keys in settings.GROUPS:
@@ -378,6 +434,9 @@ class Portal:
                 '<span class="result" role="status"></span></div>')
             fields = "".join(self.setting_field(k) for k in keys)
             anchors += f'<a class="tab" href="#{name}">{title}{" ✓" if ok and name != "limits" else ""}</a>'
+            if name == "tts":
+                fields += ('<p><a class="btn primary" href="/portal/voices" data-picker>🎧 Nghe thử và chọn giọng</a></p>'
+                           if cfg.tts_key else '<p class="muted">Lưu API key để chọn giọng từ danh sách.</p>')
             cards += (f'<section class="card" id="{name}" style="border-top:3px solid {color}"><header><h2>{title}</h2>'
                       f"{state}</header>{fields}{test}</section>")
         body = (f'<div class="toolbar"><nav class="tabs">{anchors}</nav></div>'
