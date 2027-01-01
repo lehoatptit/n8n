@@ -29,6 +29,18 @@ def caption_errors(text):
     return None
 
 
+def stage(content, jobs):
+    """Trạng thái thực của nội dung: sau khi duyệt thì suy ra từ các bài đăng."""
+    if content["status"] != "approved":
+        return content["status"]
+    states = {j["status"] for j in jobs}
+    for name, found in (("problem", {"failed", "needs_check"}), ("working", {"working"}),
+                        ("scheduled", {"queued"}), ("inbox", {"inbox"}), ("done", {"published"})):
+        if states & found:
+            return name
+    return "cancelled"
+
+
 def parse_llm(response):
     """Đọc phản hồi Messages API của Claude."""
     stop = response.get("stop_reason")
@@ -214,6 +226,7 @@ class Service:
     def recover(self):
         """Gọi lúc khởi động: việc viết kịch bản dở quay về hàng chờ."""
         self.db.run("update content set status='idea', scripted_at=null where status='scripting'")
+        self.db.run("delete from content where status='rendering_import'")
 
     def pending_renders(self):
         return [r["id"] for r in self.db.all("select id from content where status='rendering'")]
@@ -255,14 +268,7 @@ class Service:
 
     def approve(self, content_id, captions, scheduled_at):
         """captions: {nền tảng: caption} cho các nền tảng được chọn."""
-        if not captions:
-            raise Rejected("chưa chọn nền tảng")
-        enabled = self.cfg.enabled_platforms()
-        for platform, caption in captions.items():
-            if platform not in enabled:
-                raise Rejected(f"{platform} chưa cấu hình")
-            if error := caption_errors(caption):
-                raise Rejected(f"{platform}: {error}")
+        self.check_captions(captions)
         with self.db.tx() as c:
             changed = c.execute("update content set status='approved' where id=? and status='review'",
                                 (content_id,)).rowcount
@@ -278,7 +284,50 @@ class Service:
             raise Rejected("nội dung không ở trạng thái chờ duyệt")
         self.log("Từ chối", content_id)
 
+    def restore_rejected(self, content_id):
+        if not self.db.run("update content set status='review' where id=? and status='rejected' "
+                           "and video is not null", content_id):
+            raise Rejected("chỉ khôi phục được video đã từ chối")
+        self.log("Khôi phục video đã từ chối", content_id)
+
+    def add_platforms(self, content_id, captions, scheduled_at):
+        """Đăng thêm nền tảng cho nội dung đã duyệt."""
+        self.check_captions(captions)
+        with self.db.tx() as c:
+            c.execute("begin immediate")
+            if not c.execute("select 1 from content where id=? and status='approved'", (content_id,)).fetchone():
+                raise Rejected("nội dung không ở trạng thái đã duyệt")
+            used = {r[0] for r in c.execute("select platform from job where content_id=?", (content_id,))}
+            if used & set(captions):
+                raise Rejected("nền tảng này đã có bài đăng")
+            c.executemany("insert into job(content_id,platform,caption,scheduled_at) values(?,?,?,?)",
+                          [(content_id, p, text, scheduled_at) for p, text in captions.items()])
+        self.log("Đăng thêm: " + ", ".join(captions), content_id)
+
+    def check_captions(self, captions):
+        if not captions:
+            raise Rejected("chưa chọn nền tảng")
+        enabled = self.cfg.enabled_platforms()
+        for platform, caption in captions.items():
+            if platform not in enabled:
+                raise Rejected(f"{platform} chưa cấu hình")
+            if error := caption_errors(caption):
+                raise Rejected(f"{platform}: {error}")
+
     # --- quản lý bài đăng ---
+
+    def set_caption(self, job_id, caption):
+        if error := caption_errors(caption):
+            raise Rejected(error)
+        if not self.db.run("update job set caption=? where id=? and status='queued' and publish_sent=0 "
+                           "and platform_ref is null and locked_until<=?", caption, job_id, now()):
+            raise Rejected("bài đã gửi lên nền tảng, không sửa caption được")
+
+    def confirm_inbox(self, job_id):
+        job = self.db.one("select * from job where id=?", job_id)
+        if not job or not self.db.run("update job set status='published' where id=? and status='inbox'", job_id):
+            raise Rejected("bài này không nằm trong hộp nháp")
+        self.log(f"{job['platform']}: người dùng xác nhận đã đăng", job["content_id"])
 
     def job_action(self, job_id, action, when=None):
         job = self.db.one("select * from job where id=?", job_id)
@@ -398,6 +447,9 @@ class Service:
         if content["status"] != "approved":
             return {"status": "failed", "error": "nội dung chưa được duyệt"}
         platform = job["platform"]
+        if platform not in self.cfg.enabled_platforms() and not job["publish_sent"]:
+            # Giữ bài lại thay vì để lỗi; có cấu hình lại là tự đăng tiếp.
+            return {"next_at": now() + 600, "error": f"{platform} chưa cấu hình, bài đang được giữ"}
         if not job["started_at"]:
             # Job đang chạy cũng chiếm hạn mức để không vượt khi có nhiều job cùng lúc.
             used = self.db.one(

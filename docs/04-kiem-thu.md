@@ -8,7 +8,7 @@ Lệnh chạy:
 python -m unittest discover -s tests -v
 ```
 
-Kết quả: **43/43 đạt**. Các vai BA, kiến trúc sư, dev và tester đều do cùng một trợ lý AI thực hiện, nên đây không phải kiểm thử độc lập.
+Kết quả: **60/60 đạt**. Các vai BA, kiến trúc sư, dev và tester đều do cùng một trợ lý AI thực hiện, nên đây không phải kiểm thử độc lập.
 
 ## Phạm vi đã kiểm
 
@@ -19,7 +19,9 @@ Kết quả: **43/43 đạt**. Các vai BA, kiến trúc sư, dev và tester đ�
 | Chống đăng trùng | Duyệt hai lần, bấm đồng thời, mất phản hồi, chết giữa chừng, khóa bài |
 | Lỗi | AI 429/401, giọng đọc lỗi, API 4xx/5xx, file hỏng |
 | Bảo mật | Thiếu hoặc sai xác thực, CSRF (POST và PUT), path traversal, XSS, khóa bí mật không hiển thị lại |
-| Trình duyệt | Thêm ý tưởng, dựng, phát video, duyệt, tải ảnh, kiểm tra kết nối, cỡ điện thoại 375px (dịch vụ giả lập) |
+| Đăng nhập | Sai thông tin, khóa sau 10 lần sai, đăng xuất, hết hạn, đổi mật khẩu, cookie giả, chuyển hướng ra ngoài |
+| Nối luồng | Trạng thái thực đến "Đã đăng", thêm nền tảng, khôi phục, sửa caption, xác nhận nháp, mọi liên kết và nút trỏ đúng đường dẫn |
+| Trình duyệt | Thêm ý tưởng, dựng, phát video, duyệt, hủy có hộp xác nhận, đăng nhập, cỡ điện thoại 375px (dịch vụ giả lập) |
 
 ## Lỗi tìm thấy khi kiểm thử
 

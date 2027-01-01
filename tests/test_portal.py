@@ -5,6 +5,7 @@ import unittest
 import urllib.parse
 
 from test_system import Base, now, video, Rejected, Service
+from autopost.portal import Portal
 
 
 class PortalTest(Base):
@@ -26,6 +27,61 @@ class PortalTest(Base):
         self.post(f"/portal/video/{cid}/write", {})
         self.wait(cid, "review")
         return cid
+
+    def test_login_page_and_session(self):
+        status, body = self.http("GET", "/portal/login", auth=None)
+        self.assertEqual(status, 200)
+        self.assertIn("All in one solution !", body.decode())
+        status, headers, _ = self.login(next_url="/portal/schedule")
+        self.assertEqual((status, headers["Location"]), (303, "/portal/schedule"))
+        cookie = headers["Set-Cookie"]
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Lax", cookie)
+        self.assertNotIn("Secure", cookie)
+        secure = self.login(extra={"Origin": self.url.replace("http:", "https:")})[1]["Set-Cookie"]
+        self.assertIn("Secure", secure)
+        auth = {"Cookie": cookie.split(";")[0]}
+        self.assertEqual(self.http("GET", "/portal", auth=None, headers=auth)[0], 200)
+        self.assertEqual(self.http("GET", "/portal/login", auth=None, headers=auth)[0], 303)
+
+    def test_login_rejects_wrong_input(self):
+        for user, password in (("admin", "sai"), ("root", "p" * 12), ("admin", ""), ("quản trị", "mật khẩu")):
+            status, headers, body = self.login(user, password)
+            self.assertEqual((status, "Set-Cookie" in headers), (401, False), user)
+            self.assertIn("Sai tên đăng nhập", body)
+        self.assertEqual(self.login(origin=False)[0], 403)
+        self.assertEqual(self.login(extra={"Origin": "https://evil.example"})[0], 403)
+
+    def test_login_never_redirects_outside(self):
+        for target in ("https://evil.example", "//evil.example", "/portal/../..", "/portal\r\nX: 1", "/api/tick"):
+            self.assertEqual(self.login(next_url=target)[1]["Location"], "/portal", target)
+        page = self.http("GET", "/portal/login?next=%22%3E%3Cscript%3E", auth=None)[1].decode()
+        self.assertNotIn('"><script>', page)
+
+    def test_login_lockout(self):
+        for _ in range(10):
+            self.assertEqual(self.login(password="sai")[0], 401)
+        self.assertEqual(self.login()[0], 429, "đúng mật khẩu cũng phải chờ")
+
+    def test_logout_expiry_and_password_change(self):
+        cookie = {"Cookie": self.session()}
+        get = lambda: self.http("GET", "/portal", auth=None, headers=cookie)[0]
+        self.assertEqual(self.http("POST", "/portal/logout", b"", None, cookie)[0], 403, "CSRF")
+        self.assertEqual(get(), 200)
+        self.assertEqual(self.http("POST", "/portal/logout", b"", None, {**cookie, "Origin": self.url})[0], 303)
+        self.assertEqual(get(), 303, "đã đăng xuất")
+        cookie = {"Cookie": self.login()[1]["Set-Cookie"].split(";")[0]}
+        self.svc.db.run("update session set expires=1")
+        self.assertEqual(get(), 303, "hết hạn")
+        cookie = {"Cookie": self.login()[1]["Set-Cookie"].split(";")[0]}
+        self.cfg.review_password = "mật khẩu mới"
+        self.assertEqual(get(), 303, "đổi mật khẩu")
+        self.assertEqual(self.http("POST", "/portal/test/ai", b"", None, {"Origin": self.url})[0], 401)
+
+    def test_forged_cookie(self):
+        for value in ("op_session=abc", "op_session=", "rác;;=", "Basic"):
+            status = self.http("GET", "/portal", auth=None, headers={"Cookie": value.encode().decode("latin-1")})[0]
+            self.assertEqual(status, 303, value)
 
     def test_every_page_renders_empty_and_with_data(self):
         pages = ("", "/ideas", "/videos", "/schedule", "/assets", "/settings", "/logs")
@@ -247,6 +303,119 @@ class PortalTest(Base):
         self.tick(2)
         self.assertEqual(self.fake.count("fb_finish"), 1)
 
+    # --- liên kết giữa các luồng ---
+
+    def stage_of(self, cid):
+        return next(state for c, _, state in Portal(self.svc).contents() if c["id"] == cid)
+
+    def test_stage_follows_jobs_to_done(self):
+        cid = self.approved(["facebook", "tiktok"], at=now() + 3600)
+        self.assertEqual(self.stage_of(cid), "scheduled")
+        for job_id in (1, 2):
+            self.post(f"/portal/job/{job_id}/now", {})
+        self.tick(3)
+        self.assertEqual(self.stage_of(cid), "inbox")
+        self.assertIn("Xác nhận", self.view("/portal"))
+        self.post("/portal/job/2/confirm", {})
+        self.assertEqual(self.stage_of(cid), "done")
+        self.assertIn(f"/portal/video/{cid}", self.view("/portal/videos?status=done"))
+        self.post("/portal/job/2/confirm", {})
+        self.assertIn("không nằm trong hộp nháp", self.toast())
+
+    def test_stage_problem_shows_everywhere(self):
+        self.fake.faults["fb_start"] = 400
+        cid = self.approved(["facebook"])
+        self.tick()
+        self.assertEqual(self.stage_of(cid), "problem")
+        for path in ("/portal", "/portal/schedule", "/portal/videos?status=problem", f"/portal/video/{cid}"):
+            self.assertIn("Đã thấy trên trang" if "video/" in path or "schedule" in path else f"video/{cid}",
+                          self.view(path), path)
+
+    def test_add_platform_after_approval(self):
+        cid = self.approved(["facebook"])
+        self.tick()
+        self.assertIn("Đăng thêm nền tảng", self.view(f"/portal/video/{cid}"))
+        self.post(f"/portal/video/{cid}/platforms", {"platform": "instagram", "caption_instagram": "IG"})
+        self.tick(3)
+        self.assertEqual({p: j["status"] for p, j in self.jobs().items()},
+                         {"facebook": "published", "instagram": "published"})
+        self.post(f"/portal/video/{cid}/platforms", {"platform": "facebook", "caption_facebook": "lần nữa"})
+        self.assertIn("đã có bài đăng", self.toast())
+        self.assertEqual(self.fake.count("fb_finish"), 1)
+
+    def test_add_platform_needs_approved_content(self):
+        cid = self.written()
+        self.post(f"/portal/video/{cid}/platforms", {"platform": "facebook", "caption_facebook": "x"})
+        self.assertEqual(self.svc.db.all("select * from job"), [])
+
+    def test_restore_rejected(self):
+        cid = self.written()
+        self.post(f"/portal/video/{cid}/reject", {})
+        self.post(f"/portal/video/{cid}/restore", {})
+        self.assertEqual(self.svc.get(cid)["status"], "review")
+        self.post(f"/portal/video/{cid}/restore", {})
+        self.assertEqual(self.svc.get(cid)["status"], "review")
+
+    def test_edit_caption_before_publish_only(self):
+        cid = self.approved(["facebook"], at=now() + 3600)
+        self.post("/portal/job/1/caption", {"caption": "Caption mới", "content": str(cid)})
+        self.assertEqual(self.jobs()["facebook"]["caption"], "Caption mới")
+        self.post("/portal/job/1/caption", {"caption": "x" * 2201})
+        self.assertEqual(self.jobs()["facebook"]["caption"], "Caption mới")
+        self.post("/portal/job/1/now", {})
+        self.tick()
+        self.post("/portal/job/1/caption", {"caption": "muộn rồi"})
+        self.assertEqual(self.jobs()["facebook"]["caption"], "Caption mới")
+
+    def test_unconfigured_platform_holds_then_resumes(self):
+        self.approved(["facebook"])
+        token, self.cfg.fb_token = self.cfg.fb_token, ""
+        self.tick()
+        job = self.jobs()["facebook"]
+        self.assertEqual((job["status"], job["attempts"]), ("queued", 0))
+        self.assertIn("chưa cấu hình", job["error"])
+        self.cfg.fb_token = token
+        self.svc.db.run("update job set next_at=0")
+        self.tick()
+        self.assertEqual(self.jobs()["facebook"]["status"], "published")
+
+    def test_restart_cleans_half_imported(self):
+        self.svc.db.run("insert into content(topic,status,created_at) values('x','rendering_import',1)")
+        self.svc.recover()
+        self.assertEqual(self.svc.db.all("select * from content"), [])
+
+    def test_search_and_filters(self):
+        cid = self.written()
+        self.assertIn(f"video/{cid}", self.view("/portal/videos?q=" + urllib.parse.quote("chủ đề")))
+        self.assertNotIn(f'href="/portal/video/{cid}"', self.view("/portal/videos?q=khongco"))
+        self.assertNotIn(f'href="/portal/video/{cid}"', self.view("/portal/videos?status=done"))
+        page = self.view("/portal/videos?q=%22%3E%3Cscript%3Ealert(1)%3C/script%3E")
+        self.assertNotIn("<script>alert", page)
+
+    def test_badges_and_brand(self):
+        self.written()
+        page = self.view("/portal")
+        self.assertIn("Oneplatform", page)
+        self.assertIn("All in one solution !", page)
+        self.assertRegex(page, r"<span>Video</span><em>1</em>")
+
+    def test_every_link_and_form_target_exists(self):
+        """Không có liên kết hay nút bấm nào trỏ tới đường dẫn không tồn tại."""
+        import re
+        self.approved(["facebook"], at=now() + 3600)
+        self.svc.add_idea("ý")
+        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets",
+                 "/portal/settings", "/portal/logs", "/portal/video/1", "/portal/video/2"]
+        routes = re.compile(r"/portal(/(ideas|videos|schedule|assets|settings|logs|video/\d+))?")
+        posts = re.compile(r"/portal/(settings|logout|ideas/add|assets/delete|video/\d+/(write|delete|update|retry|"
+                           r"script|approve|reject|back|restore|platforms)|job/\d+/(now|reschedule|cancel|restore|"
+                           r"published|retry|caption|confirm))")
+        for path in pages:
+            page = self.view(path)
+            for href in re.findall(r'href="(/portal[^"#?]*)', page):
+                self.assertTrue(routes.fullmatch(href), f"{path}: {href}")
+            for action in re.findall(r'method="post" action="([^"]+)"', page):
+                self.assertTrue(posts.fullmatch(action), f"{path}: {action}")
 
 del Base  # lớp nền không có test
 

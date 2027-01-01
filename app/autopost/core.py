@@ -92,6 +92,7 @@ create table if not exists job(
   unique(content_id, platform)
 );
 create table if not exists kv(key text primary key, value text not null);
+create table if not exists session(id text primary key, expires real not null);
 create table if not exists event(id integer primary key autoincrement, at real not null,
   level text not null, content_id integer, message text not null);
 """

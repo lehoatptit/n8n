@@ -5,25 +5,43 @@ from datetime import datetime, timedelta, timezone
 
 from . import settings, video
 from .core import now
+from .service import stage
+from .theme import ICONS, SHELL
 
 STATUS = {"idea": "Ý tưởng", "scripting": "AI đang viết", "rendering": "Đang dựng", "rendering_import": "Đang nhập",
           "review": "Chờ duyệt", "approved": "Đã duyệt", "rejected": "Từ chối", "failed": "Lỗi",
+          "scheduled": "Chờ đăng", "problem": "Đăng lỗi", "done": "Đã đăng", "cancelled": "Đã hủy",
           "queued": "Chờ đăng", "working": "Đang đăng", "published": "Đã đăng", "inbox": "Nháp TikTok",
-          "needs_check": "Cần kiểm tra", "cancelled": "Đã hủy"}
-TONE = {"review": "warn", "needs_check": "warn", "failed": "bad", "published": "ok", "inbox": "ok",
-        "approved": "ok", "scripting": "busy", "rendering": "busy", "working": "busy"}
+          "needs_check": "Cần kiểm tra"}
+TONE = {"review": "warn", "needs_check": "warn", "inbox": "warn", "failed": "bad", "problem": "bad",
+        "published": "ok", "done": "ok", "scheduled": "info", "queued": "info", "approved": "ok",
+        "scripting": "busy", "rendering": "busy", "working": "busy"}
 BUSY = ("scripting", "rendering", "working")
-NAV = [("", "Tổng quan"), ("ideas", "Ý tưởng"), ("videos", "Video"), ("schedule", "Lịch đăng"),
-       ("assets", "Ảnh nền"), ("settings", "Cấu hình"), ("logs", "Nhật ký")]
+NAV = [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("videos", "Video", "film"),
+       ("schedule", "Lịch đăng", "calendar"), ("assets", "Ảnh nền", "image"), ("settings", "Cấu hình", "gear"),
+       ("logs", "Nhật ký", "list")]
 PLATFORMS = ("facebook", "instagram", "tiktok")
+NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok"}
+FILTERS = ["", "review", "scheduled", "inbox", "done", "problem", "failed", "rejected"]
+STEPS = ["Ý tưởng", "AI viết", "Dựng video", "Duyệt", "Lên lịch", "Đã đăng"]
+STEP_OF = {"idea": 0, "scripting": 1, "rendering": 2, "rendering_import": 2, "review": 3, "rejected": 3,
+           "scheduled": 4, "working": 4, "problem": 4, "cancelled": 4, "inbox": 5, "done": 6}
 
 
 def esc(value):
     return html.escape(str("" if value is None else value), quote=True)
 
 
+def icon(name):
+    return f'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="{ICONS[name]}"/></svg>'
+
+
 def badge(status):
     return f'<span class="badge {TONE.get(status, "")}">{STATUS.get(status, esc(status))}</span>'
+
+
+def chip(platform):
+    return f'<span class="pf {esc(platform)}">{NAMES.get(platform, esc(platform))}</span>'
 
 
 def button(action, label, cls="", confirm="", extra=""):
@@ -32,17 +50,24 @@ def button(action, label, cls="", confirm="", extra=""):
             f'<button class="btn {cls}">{label}</button></form>')
 
 
-def table(heads, rows, empty="Chưa có dữ liệu."):
-    if not rows:
-        return f'<p class="empty">{empty}</p>'
-    head = "".join(f"<th>{h}</th>" for h in heads)
-    body = "".join("<tr>" + "".join(f'<td data-l="{heads[i]}">{c}</td>' for i, c in enumerate(r)) + "</tr>"
-                   for r in rows)
-    return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+def empty(text, href="", label=""):
+    link = f'<a class="btn primary" href="{href}">{label}</a>' if href else ""
+    return f'<div class="empty">{icon("inbox")}<p>{text}</p>{link}</div>'
 
 
-def card(title, body, cls=""):
-    return f'<section class="card {cls}"><h2>{title}</h2>{body}</section>'
+def card(title, body, cls="", aside=""):
+    return f'<section class="card {cls}"><header><h2>{title}</h2>{aside}</header>{body}</section>'
+
+
+def stepper(state, has_script):
+    position = STEP_OF.get(state, 2 if has_script else 1)
+    items = ""
+    for i, label in enumerate(STEPS):
+        cls = "done" if i < position else "now" if i == position else ""
+        if i == position and state in ("failed", "problem", "rejected", "cancelled"):
+            cls, label = "now bad", STATUS[state]
+        items += f'<li class="{cls}"><i>{"✓" if cls == "done" else i + 1}</i><span>{label}</span></li>'
+    return f'<ol class="stepper">{items}</ol>'
 
 
 class Portal:
@@ -57,151 +82,216 @@ class Portal:
         return datetime.fromisoformat(text).replace(tzinfo=self.tz).timestamp() if text else None
 
     def link(self, content_id, text):
-        return f'<a href="/portal/video/{content_id}">#{content_id} {esc(text)}</a>'
+        return f'<a class="title" href="/portal/video/{content_id}">#{content_id} {esc(text)}</a>'
+
+    def contents(self):
+        """Mọi nội dung kèm bài đăng và trạng thái thực."""
+        jobs = {}
+        for job in self.db.all("select * from job order by id"):
+            jobs.setdefault(job["content_id"], []).append(job)
+        rows = self.db.all("select * from content order by id desc")
+        return [(c, jobs.get(c["id"], []), stage(c, jobs.get(c["id"], []))) for c in rows]
 
     def page(self, active, title, body, flash=None, refresh=False):
-        nav = "".join(f'<a class="{"here" if k == active else ""}" href="/portal{"/" + k if k else ""}">{n}</a>'
-                      for k, n in NAV)
+        counts = {}
+        for _, _, state in self.contents():
+            counts[state] = counts.get(state, 0) + 1
+        marks = {"ideas": counts.get("idea", 0), "videos": counts.get("review", 0),
+                 "schedule": counts.get("problem", 0) + counts.get("inbox", 0)}
+        nav = ""
+        for key, name, symbol in NAV:
+            mark = f"<em>{marks[key]}</em>" if marks.get(key) else ""
+            nav += (f'<a class="{"here" if key == active else ""}" href="/portal{"/" + key if key else ""}">'
+                    f"{icon(symbol)}<span>{name}</span>{mark}</a>")
         toast = f'<div class="toast {flash[0]}" role="status">{esc(flash[1])}</div>' if flash else ""
+        working = '<div class="loading"></div>' if refresh else ""
         return (SHELL.replace("__NAV__", nav).replace("__TITLE__", esc(title))
-                .replace("__REFRESH__", ' data-refresh="1"' if refresh else "")
+                .replace("__REFRESH__", ' data-refresh="1"' if refresh else "").replace("__LOADING__", working)
                 .replace("__TOAST__", toast).replace("__BODY__", body))
 
     # --- Tổng quan ---
 
     def dashboard(self):
         db, cfg, t = self.db, self.cfg, now()
-        count = {r["status"]: r["n"] for r in db.all("select status,count(*) n from content group by status")}
-        problems = db.one("select count(*) n from job where status in ('failed','needs_check')")["n"]
-        posted = db.one("select count(*) n from job where done_at>?", t - 86400)["n"]
-        stats = "".join(
-            f'<a class="stat {tone}" href="{href}"><b>{value}</b><span>{label}</span></a>' for label, value, tone, href in [
-                ("Ý tưởng chờ", count.get("idea", 0), "", "/portal/ideas"),
-                ("Chờ duyệt", count.get("review", 0), "warn", "/portal/videos?status=review"),
-                ("Cần xử lý", problems + count.get("failed", 0), "bad", "#todo"),
-                ("Đăng 24 giờ", posted, "ok", "/portal/schedule")])
+        items = self.contents()
+
+        def count(*states):
+            return sum(state in states for _, _, state in items)
+
+        flow = [("Ý tưởng", count("idea"), "/portal/ideas", "bulb"),
+                ("Đang sản xuất", count("scripting", "rendering", "rendering_import"), "/portal/ideas", "gear"),
+                ("Chờ duyệt", count("review"), "/portal/videos?status=review", "eye"),
+                ("Chờ đăng", count("scheduled", "working"), "/portal/videos?status=scheduled", "calendar"),
+                ("Đã đăng", count("done"), "/portal/videos?status=done", "check")]
+        pipeline = "".join(f'<a class="node{" hot" if n else ""}" href="{href}">{icon(symbol)}<b>{n}</b>'
+                           f"<span>{label}</span></a>" for label, n, href, symbol in flow)
         last = db.one("select value from kv where key='last_tick'")
         alive = bool(last) and t - float(last["value"]) < 600
         checks = [
-            (settings.ready(cfg, "ai"), "Khóa Claude API", "/portal/settings"),
-            (settings.ready(cfg, "tts"), "Giọng đọc ElevenLabs", "/portal/settings"),
-            (bool(cfg.enabled_platforms()), "Ít nhất một nền tảng đăng bài", "/portal/settings"),
-            (settings.ready(cfg, "telegram"), "Thông báo Telegram", "/portal/settings"),
-            (bool(video.assets(cfg)), "Ảnh hoặc clip nền (không có thì nền một màu)", "/portal/assets"),
+            (settings.ready(cfg, "ai"), "Khóa Claude API", "/portal/settings#ai"),
+            (settings.ready(cfg, "tts"), "Giọng đọc ElevenLabs", "/portal/settings#tts"),
+            (bool(cfg.enabled_platforms()), "Ít nhất một nền tảng đăng bài", "/portal/settings#facebook"),
+            (settings.ready(cfg, "telegram"), "Thông báo Telegram", "/portal/settings#telegram"),
+            (bool(video.assets(cfg)), "Ảnh hoặc clip nền", "/portal/assets"),
             (alive, "n8n đang gọi lịch đăng", "/portal/logs"),
         ]
+        done = sum(ok for ok, _, _ in checks)
         setup = "".join(f'<li class="{"done" if ok else ""}"><a href="{href}">{label}</a></li>'
                         for ok, label, href in checks)
-        todo = [[self.link(r["id"], r["topic"]), badge(r["status"]), esc(r["error"])[:160]] for r in
-                db.all("select * from content where status in ('review','failed') order by id desc limit 30")]
-        todo += [[self.link(r["content_id"], r["topic"]), f'{r["platform"]} {badge(r["status"])}', esc(r["error"])[:160]]
-                 for r in db.all("select j.*,c.topic from job j join content c on c.id=j.content_id "
-                                 "where j.status in ('failed','needs_check') order by j.id desc limit 30")]
-        upcoming = [[self.when(r["scheduled_at"]), r["platform"], self.link(r["content_id"], r["topic"]),
-                     badge(r["status"])] for r in
-                    db.all("select j.*,c.topic from job j join content c on c.id=j.content_id "
-                           "where j.status in ('queued','working') order by j.scheduled_at limit 10")]
-        caps = []
+        setup = (f'<div class="bar"><u style="width:{done * 100 // len(checks)}%"></u></div>'
+                 f'<ul class="checks">{setup}</ul>')
+        labels = {"review": "Xem và duyệt", "failed": "Xem lỗi", "problem": "Xử lý", "inbox": "Xác nhận"}
+        todo = ""
+        for c, jobs, state in items:
+            if state not in labels:
+                continue
+            note = c["error"] or next((j["error"] for j in jobs if j["status"] in ("failed", "needs_check")), "")
+            if state == "inbox":
+                note = "Mở app TikTok bấm đăng, rồi xác nhận"
+            todo += (f'<li><div>{self.link(c["id"], c["topic"])}<small>{esc(note)[:160]}</small></div>'
+                     f'{badge(state)}<a class="btn" href="/portal/video/{c["id"]}">{labels[state]}</a></li>')
+        todo = f'<ul class="todo">{todo}</ul>' if todo else empty("Không có việc tồn. Mọi thứ đang ổn.")
+        upcoming = db.all("select j.*,c.topic from job j join content c on c.id=j.content_id "
+                          "where j.status in ('queued','working') order by j.scheduled_at limit 8")
+        timeline = "".join(f'<li><time>{self.when(j["scheduled_at"])}</time>{chip(j["platform"])}'
+                           f'{self.link(j["content_id"], j["topic"])}{badge(j["status"])}</li>' for j in upcoming)
+        timeline = (f'<ul class="timeline">{timeline}</ul>' if timeline else
+                    empty("Chưa có bài nào chờ đăng.", "/portal/ideas", "Tạo nội dung"))
+        meters = ""
         for p in PLATFORMS:
             used = db.one("select count(*) n from job where platform=? and done_at>?", p, t - 86400)["n"]
-            width = min(100, int(used * 100 / cfg.caps[p])) if cfg.caps[p] else 100
-            state = "Đã cấu hình" if p in cfg.enabled_platforms() else "Chưa cấu hình"
-            caps.append(f'<div class="meter"><span>{p} · {state}</span><span>{used}/{cfg.caps[p]}</span>'
-                        f'<i><u style="width:{width}%"></u></i></div>')
-        body = (f'<div class="stats">{stats}</div><div class="grid">'
-                + card("Sẵn sàng vận hành", f'<ul class="checks">{setup}</ul>')
-                + card("Hạn mức 24 giờ", "".join(caps)) + "</div>"
-                + f'<div id="todo">{card("Cần bạn xử lý", table(["Nội dung", "Trạng thái", "Chi tiết"], todo, "Không có việc tồn."))}</div>'
-                + card("Sắp đăng", table(["Giờ", "Nền tảng", "Nội dung", "Trạng thái"], upcoming, "Chưa có lịch.")))
-        return "Tổng quan", body, bool(count.get("scripting") or count.get("rendering"))
+            width = min(100, used * 100 // cfg.caps[p]) if cfg.caps[p] else 100
+            state = "" if p in cfg.enabled_platforms() else ' <small class="muted">chưa cấu hình</small>'
+            meters += (f'<div class="meter"><span>{chip(p)}{state}</span><b>{used}/{cfg.caps[p]}</b>'
+                       f'<div class="bar"><u style="width:{width}%"></u></div></div>')
+        body = (f'<div class="pipeline">{pipeline}</div><div class="cols"><div>'
+                + f'<div id="todo">{card("Cần bạn xử lý", todo)}</div>' + card("Sắp đăng", timeline) + "</div><div>"
+                + card("Sẵn sàng vận hành", setup, aside=f'<span class="badge">{done}/{len(checks)}</span>')
+                + card("Hạn mức 24 giờ", meters) + "</div></div>")
+        return "Tổng quan", body, bool(count("scripting", "rendering", "working"))
 
     # --- Ý tưởng ---
 
     def ideas(self):
-        rows = []
-        items = self.db.all("select * from content where status in ('idea','scripting','rendering') order by id")
-        for r in items:
-            actions = ""
-            if r["status"] == "idea":
-                actions = (button(f"/portal/video/{r['id']}/write", "Viết & dựng ngay", "primary")
-                           + button(f"/portal/video/{r['id']}/delete", "Xóa", "danger", "Xóa ý tưởng này?"))
-            note = f'<br><small class="bad">{esc(r["error"])[:160]}</small>' if r["error"] else ""
-            rows.append([self.link(r["id"], r["topic"]) + note, badge(r["status"]), actions])
+        items = [x for x in self.contents() if x[2] in ("idea", "scripting", "rendering")][::-1]
+        rows = ""
+        for c, _, state in items:
+            actions = '<div class="spinner"></div>'
+            if state == "idea":
+                actions = (button(f"/portal/video/{c['id']}/write", "Viết & dựng ngay", "primary")
+                           + button(f"/portal/video/{c['id']}/delete", "Xóa", "danger", "Xóa ý tưởng này?"))
+            note = f'<small class="bad">{esc(c["error"])[:160]}</small>' if c["error"] else ""
+            rows += (f'<li><div>{self.link(c["id"], c["topic"])}<small>{esc(c["material"][:120])}</small>{note}</div>'
+                     f'{badge(state)}<div class="actions">{actions}</div></li>')
         add = ('<form method="post" action="/portal/ideas/add"><label>Chủ đề (mỗi dòng một ý tưởng)'
                '<textarea name="topics" required rows="4" placeholder="5 mẹo tiết kiệm điện mùa hè"></textarea></label>'
                '<label>Tư liệu nguồn (AI chỉ dùng dữ kiện ở đây)<textarea name="material" rows="5"></textarea></label>'
                '<button class="btn primary">Thêm ý tưởng</button></form>')
-        body = card("Thêm ý tưởng", add) + card(
-            "Hàng chờ", table(["Chủ đề", "Trạng thái", "Thao tác"], rows, "Chưa có ý tưởng nào."))
-        return "Ý tưởng", body, any(r["status"] in BUSY for r in items)
+        queue = f'<ul class="todo">{rows}</ul>' if rows else empty("Chưa có ý tưởng nào. Thêm ở khung bên cạnh.")
+        body = (f'<div class="cols even"><div>{card("Thêm ý tưởng", add)}</div><div>'
+                f'{card("Hàng chờ", queue, aside=f"<span class=badge>{len(items)}</span>")}</div></div>')
+        return "Ý tưởng", body, any(state in BUSY for _, _, state in items)
 
     # --- Video ---
 
-    def videos(self, status=""):
-        statuses = ["review", "approved", "failed", "rejected"]
-        chosen = status if status in statuses else ""
-        sql = "select * from content where status not in ('idea')"
-        args = []
-        if chosen:
-            sql, args = sql + " and status=?", [chosen]
-        items = self.db.all(sql + " order by id desc limit 100", *args)
+    def videos(self, status="", q=""):
+        chosen = status if status in FILTERS else ""
+        items = [x for x in self.contents() if x[2] != "idea"]
+        totals = {s: sum(s in ("", x[2]) for x in items) for s in FILTERS}
         tabs = "".join(f'<a class="tab {"here" if s == chosen else ""}" href="/portal/videos{"?status=" + s if s else ""}">'
-                       f'{STATUS.get(s, "Tất cả")}</a>' for s in ["", *statuses])
-        rows = [[self.link(r["id"], r["topic"]), badge(r["status"]), self.when(r["created_at"])] for r in items]
-        upload = ('<form id="upload-video" data-upload="/portal/upload/video"><label>File MP4 dọc 9:16, 3-90 giây'
+                       f'{STATUS.get(s, "Tất cả")} <em>{totals[s]}</em></a>' for s in FILTERS)
+        needle = q.strip().lower()
+        shown = [x for x in items if chosen in ("", x[2]) and needle in x[0]["topic"].lower()][:48]
+        tiles = ""
+        for c, jobs, state in shown:
+            media = (f'<video muted preload="metadata" src="/media/{esc(c["video"])}#t=0.5"></video>'
+                     if c["video"] else icon("film"))
+            tiles += (f'<a class="tile" href="/portal/video/{c["id"]}"><div class="thumb">{media}</div>'
+                      f'<strong>#{c["id"]} {esc(c["topic"])}</strong><div>{badge(state)}'
+                      f'{"".join(chip(j["platform"]) for j in jobs)}</div><small>{self.when(c["created_at"])}</small></a>')
+        grid = f'<div class="tiles">{tiles}</div>' if tiles else empty("Không có video nào ở mục này.")
+        search = (f'<form method="get" action="/portal/videos" class="search"><input type="hidden" name="status" value="{chosen}">'
+                  f'<input type="search" name="q" value="{esc(q)}" placeholder="Tìm theo chủ đề…"></form>')
+        upload = ('<form data-upload="/portal/upload/video"><label>File MP4 dọc 9:16, 3-90 giây'
                   '<input type="file" name="file" accept="video/mp4" required></label>'
                   '<label>Caption<textarea name="caption" rows="3" required></textarea></label>'
                   '<label class="row"><input type="checkbox" name="ai"> Video do AI tạo (gắn nhãn AI)</label>'
                   '<progress max="100" value="0" hidden></progress>'
                   '<button class="btn primary">Tải lên</button></form>')
-        body = (f'<nav class="tabs">{tabs}</nav>' + card("Danh sách", table(["Nội dung", "Trạng thái", "Tạo lúc"], rows))
-                + card("Tải video dựng sẵn", upload))
-        return "Video", body, any(r["status"] in BUSY for r in items)
+        body = (f'<div class="toolbar"><nav class="tabs">{tabs}</nav>{search}</div>{grid}'
+                + f'<div id="upload">{card("Tải video dựng sẵn", upload)}</div>')
+        return "Video", body, any(state in BUSY for _, _, state in shown)
 
     def detail(self, content_id):
         c = self.service.get(content_id)
         cid, status = c["id"], c["status"]
         script = json.loads(c["script"]) if c["script"] else {}
         jobs = self.db.all("select * from job where content_id=? order by id", cid)
+        state = stage(c, jobs)
         base = f"/portal/video/{cid}"
-        head = f'<p>{badge(status)} <span class="bad">{esc(c["error"])}</span></p>'
-        parts = [card(f"#{cid} {esc(c['topic'])}", head + self.content_actions(c, jobs))]
+        head = (stepper(state, "scenes" in script)
+                + (f'<p class="alert bad">{esc(c["error"])}</p>' if c["error"] else "")
+                + f'<div class="actions">{self.content_actions(c, jobs)}</div>')
+        top = card(f"#{cid} {esc(c['topic'])}", head, aside=badge(state))
+        left, right = "", ""
         if c["video"]:
-            parts.append(card("Xem trước", f'<video controls preload="metadata" src="/media/{esc(c["video"])}"></video>'))
+            left = card("Xem trước", f'<video controls preload="metadata" src="/media/{esc(c["video"])}"></video>')
+        elif status in BUSY:
+            left = card("Đang sản xuất", '<div class="making"><div class="spinner big"></div>'
+                        "<p>Video sẽ hiện ở đây. Trang tự cập nhật.</p></div>")
         flags = "".join(f"<li>{esc(f)}</li>" for f in script.get("fact_flags", []))
-        if flags:
-            parts.append(card("⚠ Cần kiểm chứng trước khi duyệt", f"<ul>{flags}</ul>", "warn"))
-        if status in ("idea", "failed"):
-            parts.append(card("Sửa ý tưởng", f'<form method="post" action="{base}/update"><label>Chủ đề'
-                              f'<input type="text" name="topic" required value="{esc(c["topic"])}"></label><label>Tư liệu'
-                              f'<textarea name="material" rows="5">{esc(c["material"])}</textarea></label>'
-                              '<button class="btn">Lưu</button></form>'))
+        if flags and status == "review":  # chỉ cần trước khi duyệt
+            right += card("⚠ Cần kiểm chứng trước khi duyệt", f"<ul>{flags}</ul>", "warn")
+        if status == "review":
+            right += card("Duyệt và đăng", self.publish_form(base + "/approve", self.cfg.enabled_platforms(),
+                                                             script, "Duyệt và lên lịch"))
+        if jobs:
+            rows = "".join(
+                f'<li class="job"><div class="jobhead">{chip(j["platform"])}<time>{self.when(j["scheduled_at"])}</time>'
+                f'{badge(j["status"])}</div>' + (f'<small>{esc(j["error"])[:200]}</small>' if j["error"] else "")
+                + self.caption_box(j, cid) + f'<div class="actions">{self.job_actions(j, cid)}</div></li>'
+                for j in jobs)
+            right += card("Bài đăng", f'<ul class="jobs">{rows}</ul>')
+        if status == "approved":
+            rest = [p for p in self.cfg.enabled_platforms() if p not in {j["platform"] for j in jobs}]
+            if rest:
+                right += card("Đăng thêm nền tảng", self.publish_form(base + "/platforms", rest, script, "Thêm vào lịch"))
         if status in ("review", "failed") and "scenes" in script:
             scenes = "".join(f'<label>Cảnh {i + 1}<textarea name="voiceover" rows="2">{esc(s["voiceover"])}</textarea></label>'
                              for i, s in enumerate(script["scenes"]))
-            parts.append(card("Lời đọc", f'<form method="post" action="{base}/script">{scenes}'
-                              '<label>Thêm cảnh (để trống nếu không cần)<textarea name="voiceover" rows="2"></textarea></label>'
-                              '<button class="btn">Lưu và dựng lại video</button></form>'))
-        if status == "review":
-            fields = ""
-            for p in self.cfg.enabled_platforms():
-                note = " (chỉ vào hộp nháp)" if p == "tiktok" else ""
-                fields += (f'<fieldset><label class="row"><input type="checkbox" name="platform" value="{p}" checked> '
-                           f'<b>{p}</b>{note}</label><textarea name="caption_{p}" rows="4" maxlength="2200">'
-                           f'{esc(script.get("captions", {}).get(p))}</textarea></fieldset>')
-            if fields:
-                fields = (f'<form method="post" action="{base}/approve">{fields}<label>Giờ đăng (UTC{self.cfg.tz_offset:+g}, '
-                          'để trống = ngay)<input type="datetime-local" name="when"></label>'
-                          '<button class="btn primary">Duyệt và lên lịch</button></form>')
-            else:
-                fields = '<p class="empty">Chưa cấu hình nền tảng nào. <a href="/portal/settings">Mở Cấu hình</a></p>'
-            parts.append(card("Duyệt và đăng", fields))
-        if jobs:
-            rows = [[j["platform"], self.when(j["scheduled_at"]), badge(j["status"]), esc(j["error"])[:200],
-                     self.job_actions(j, cid)] for j in jobs]
-            parts.append(card("Bài đăng", table(["Nền tảng", "Giờ", "Trạng thái", "Ghi chú", "Thao tác"], rows)))
+            right += card("Lời đọc", f'<form method="post" action="{base}/script">{scenes}'
+                          '<label>Thêm cảnh (để trống nếu không cần)<textarea name="voiceover" rows="2"></textarea></label>'
+                          '<button class="btn">Lưu và dựng lại video</button></form>')
+        if status in ("idea", "failed"):
+            right += card("Sửa ý tưởng", f'<form method="post" action="{base}/update"><label>Chủ đề'
+                          f'<input type="text" name="topic" required value="{esc(c["topic"])}"></label><label>Tư liệu'
+                          f'<textarea name="material" rows="5">{esc(c["material"])}</textarea></label>'
+                          '<button class="btn">Lưu</button></form>')
+        body = top + (f'<div class="cols detail"><div class="sticky">{left}</div><div>{right}</div></div>'
+                      if left else right)
         busy = status in BUSY or any(j["status"] == "working" for j in jobs)
-        return f"Video #{cid}", "".join(parts), busy
+        return f"Video #{cid}", body, busy
+
+    def publish_form(self, action, platforms, script, label):
+        if not platforms:
+            return empty("Chưa cấu hình nền tảng nào.", "/portal/settings#facebook", "Mở Cấu hình")
+        fields = ""
+        for p in platforms:
+            note = " <small class=muted>chỉ vào hộp nháp</small>" if p == "tiktok" else ""
+            fields += (f'<fieldset><label class="row"><input type="checkbox" name="platform" value="{p}" checked> '
+                       f'{chip(p)}{note}</label><textarea name="caption_{p}" rows="4" maxlength="2200">'
+                       f'{esc(script.get("captions", {}).get(p))}</textarea></fieldset>')
+        return (f'<form method="post" action="{action}">{fields}<label>Giờ đăng (UTC{self.cfg.tz_offset:+g}, để trống = ngay)'
+                f'<input type="datetime-local" name="when"></label><button class="btn primary">{label}</button></form>')
+
+    def caption_box(self, j, content_id):
+        editable = j["status"] == "queued" and not j["publish_sent"] and not j["platform_ref"]
+        if not editable:
+            return f'<details><summary>Caption</summary><p class="caption">{esc(j["caption"])}</p></details>'
+        return (f'<details><summary>Sửa caption</summary><form method="post" action="/portal/job/{j["id"]}/caption">'
+                f'<input type="hidden" name="content" value="{content_id}">'
+                f'<textarea name="caption" rows="4" maxlength="2200" required>{esc(j["caption"])}</textarea>'
+                '<button class="btn">Lưu caption</button></form></details>')
 
     def content_actions(self, c, jobs):
         base, status, out = f"/portal/video/{c['id']}", c["status"], ""
@@ -211,6 +301,8 @@ class Portal:
             out += button(base + "/retry", "Thử lại", "primary")
         if status == "review":
             out += button(base + "/reject", "Từ chối", "danger", "Từ chối video này?")
+        if status == "rejected" and c["video"]:
+            out += button(base + "/restore", "Khôi phục để duyệt lại", "primary")
         if status == "approved" and all(j["status"] in ("cancelled", "failed") and not j["publish_sent"] for j in jobs):
             out += button(base + "/back", "Đưa về chờ duyệt")
         if status in ("idea", "review", "rejected", "failed") and not jobs:
@@ -226,6 +318,8 @@ class Portal:
                     + button(base + "/cancel", "Hủy", "danger", "Hủy bài đăng này?", extra))
         if j["status"] == "cancelled":
             return button(base + "/restore", "Khôi phục", "", "", extra)
+        if j["status"] == "inbox":
+            return button(base + "/confirm", "Tôi đã đăng trên TikTok", "primary", "", extra)
         if j["status"] in ("failed", "needs_check"):
             return (button(base + "/published", "Đã thấy trên trang", "", "Xác nhận bài đã đăng?", extra)
                     + button(base + "/retry", "Đăng lại", "danger",
@@ -239,23 +333,42 @@ class Portal:
                             "order by case when j.status in ('queued','working') then 0 else 1 end, "
                             "case when j.status in ('queued','working') then j.scheduled_at else -j.scheduled_at end "
                             "limit 100")
-        rows = [[self.when(j["scheduled_at"]), j["platform"], self.link(j["content_id"], j["topic"]), badge(j["status"]),
-                 self.job_actions(j, 0)] for j in items]
-        body = card("Bài đăng", table(["Giờ", "Nền tảng", "Nội dung", "Trạng thái", "Thao tác"], rows, "Chưa có lịch."))
+        groups = {}
+        for j in items:
+            if j["status"] in ("failed", "needs_check", "inbox"):
+                key = "Cần bạn xử lý"
+            elif j["status"] in ("queued", "working"):
+                key = "Sắp đăng"
+            else:
+                key = "Lịch sử"
+            groups.setdefault(key, []).append(
+                f'<li class="job"><div class="jobhead"><time>{self.when(j["scheduled_at"])}</time>{chip(j["platform"])}'
+                f'{self.link(j["content_id"], j["topic"])}{badge(j["status"])}</div>'
+                + (f'<small>{esc(j["error"])[:200]}</small>' if j["error"] else "")
+                + f'<div class="actions">{self.job_actions(j, 0)}</div></li>')
+        body = "".join(card(key, f'<ul class="jobs">{"".join(groups[key])}</ul>')
+                       for key in ("Cần bạn xử lý", "Sắp đăng", "Lịch sử") if key in groups)
+        body = body or empty("Chưa có lịch đăng nào.", "/portal/videos?status=review", "Duyệt video")
         return "Lịch đăng", body, any(j["status"] == "working" for j in items)
 
     def assets(self):
-        rows = [[esc(p.name), f"{p.stat().st_size / 1e6:.1f} MB",
-                 button("/portal/assets/delete", "Xóa", "danger", "Xóa file này?",
-                        f'<input type="hidden" name="name" value="{esc(p.name)}">')] for p in video.assets(self.cfg)]
-        upload = ('<form data-upload="/portal/upload/asset"><label>Ảnh hoặc clip (jpg, png, webp, mp4, mov, webm)'
+        tiles = ""
+        for p in video.assets(self.cfg):
+            kind = "Ảnh" if p.suffix.lower() in video.IMAGES else "Clip"
+            tiles += (f'<div class="tile"><div class="thumb short">{icon("image")}</div><strong>{esc(p.name)}</strong>'
+                      f'<small>{kind} · {p.stat().st_size / 1e6:.1f} MB</small>'
+                      + button("/portal/assets/delete", "Xóa", "danger", "Xóa file này?",
+                               f'<input type="hidden" name="name" value="{esc(p.name)}">') + "</div>")
+        upload = ('<form data-upload="/portal/upload/asset"><label class="drop">Kéo thả hoặc chọn ảnh, clip '
+                  '(jpg, png, webp, mp4, mov, webm)'
                   '<input type="file" name="file" required accept=".jpg,.jpeg,.png,.webp,.mp4,.mov,.webm"></label>'
                   '<progress max="100" value="0" hidden></progress><button class="btn primary">Tải lên</button></form>'
                   '<p><small>Chỉ dùng hình bạn có quyền sử dụng. Tối đa 200 MB.</small></p>')
-        return "Ảnh nền", card("Tải lên", upload) + card("Thư viện", table(["File", "Dung lượng", ""], rows)), False
+        library = f'<div class="tiles">{tiles}</div>' if tiles else empty("Chưa có file. Video sẽ dùng nền một màu.")
+        return "Ảnh nền", card("Tải lên", upload) + card("Thư viện", library), False
 
     def settings_form(self):
-        cfg, cards = self.cfg, []
+        cfg, cards, anchors = self.cfg, "", ""
         for name, title, color, keys in settings.GROUPS:
             ok = settings.ready(cfg, name)
             state = "" if name == "limits" else (
@@ -264,11 +377,13 @@ class Portal:
                 f'<div class="test"><button type="button" class="btn" data-test="{name}">Kiểm tra kết nối</button>'
                 '<span class="result" role="status"></span></div>')
             fields = "".join(self.setting_field(k) for k in keys)
-            cards.append(f'<section class="card" style="border-top:3px solid {color}"><h2>{title} {state}</h2>'
-                         f'{fields}{test}</section>')
-        body = ('<p class="hint">Khóa bí mật chỉ nhập được, không hiển thị lại. Ô để trống thì giữ nguyên. '
+            anchors += f'<a class="tab" href="#{name}">{title}{" ✓" if ok and name != "limits" else ""}</a>'
+            cards += (f'<section class="card" id="{name}" style="border-top:3px solid {color}"><header><h2>{title}</h2>'
+                      f"{state}</header>{fields}{test}</section>")
+        body = (f'<div class="toolbar"><nav class="tabs">{anchors}</nav></div>'
+                '<p class="muted">Khóa bí mật chỉ nhập được, không hiển thị lại. Ô để trống thì giữ nguyên. '
                 'Lưu trước khi kiểm tra kết nối.</p>'
-                f'<form method="post" action="/portal/settings"><div class="grid">{"".join(cards)}</div>'
+                f'<form method="post" action="/portal/settings"><div class="masonry">{cards}</div>'
                 '<div class="savebar"><button class="btn primary">Lưu thay đổi</button></div></form>')
         return "Cấu hình", body, False
 
@@ -294,75 +409,12 @@ class Portal:
         return f'<label>{label}{control}<small>{esc(hint)}</small></label>{clear}'
 
     def logs(self):
-        rows = [[self.when(e["at"]), f'<span class="{"bad" if e["level"] == "error" else ""}">{esc(e["message"])}</span>',
-                 f'<a href="/portal/video/{e["content_id"]}">#{e["content_id"]}</a>' if e["content_id"] else ""]
-                for e in self.db.all("select * from event order by id desc limit 200")]
+        rows = "".join(
+            f'<li class="{"err" if e["level"] == "error" else ""}"><time>{self.when(e["at"])}</time>'
+            f'<span>{esc(e["message"])}</span>'
+            + (f'<a href="/portal/video/{e["content_id"]}">#{e["content_id"]}</a>' if e["content_id"] else "") + "</li>"
+            for e in self.db.all("select * from event order by id desc limit 200"))
         last = self.db.one("select value from kv where key='last_tick'")
         seen = self.when(float(last["value"])) if last else "chưa lần nào"
-        return "Nhật ký", card("Hoạt động gần đây", f"<p>n8n gọi lịch đăng lần cuối: <b>{seen}</b></p>"
-                               + table(["Lúc", "Sự kiện", "Nội dung"], rows)), False
-
-
-SHELL = """<!doctype html><html lang="vi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>__TITLE__ · Autopost</title>
-<style>
-:root{--bg:#f4f6fb;--card:#fff;--text:#111827;--muted:#6b7280;--line:#e5e7eb;--input:#f9fafb;--brand:#4f46e5}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0f1a;--card:#141a29;--text:#e5e7eb;--muted:#9aa3b5;--line:#263048;--input:#0f1524;--brand:#818cf8}}
-*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
-a{color:var(--brand)}.layout{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
-aside{background:linear-gradient(170deg,#312e81,#6b21a8);color:#fff;padding:20px 12px;position:sticky;top:0;height:100vh}
-aside b{display:block;font-size:20px;padding:0 10px 16px}aside a{display:block;color:#fff;text-decoration:none;padding:10px 12px;border-radius:10px;transition:background .2s,transform .2s}
-aside a:hover{background:rgba(255,255,255,.14);transform:translateX(3px)}aside a.here{background:rgba(255,255,255,.24);font-weight:600}
-main{padding:24px;max-width:1150px;width:100%;min-width:0}h1{margin:0 0 18px;font-size:25px}h2{font-size:16px;margin:0 0 12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:16px;box-shadow:0 6px 20px rgba(15,23,42,.07);animation:rise .4s both;min-width:0}
-.card.warn{border-left:4px solid #d97706}.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}.grid .card{margin:0}.grid{margin-bottom:16px}
-.stats{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:16px}
-.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;text-decoration:none;color:var(--text);transition:transform .2s,box-shadow .2s}
-.stat:hover{transform:translateY(-3px);box-shadow:0 14px 30px rgba(15,23,42,.16)}.stat b{display:block;font-size:30px}.stat span{color:var(--muted)}
-.stat.warn b{color:#d97706}.stat.bad b{color:#dc2626}.stat.ok b{color:#059669}
-label{display:block;font-weight:600;font-size:13px;margin-bottom:10px}label.row{display:flex;gap:8px;align-items:center;font-weight:400}
-input[type=text],input[type=password],input[type=number],input[type=datetime-local],select,textarea{display:block;width:100%;margin-top:4px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--input);color:var(--text);font:inherit}
-input:focus,textarea:focus,select:focus{outline:2px solid var(--brand);outline-offset:1px}input[type=file]{display:block;margin-top:6px}
-fieldset{border:1px solid var(--line);border-radius:12px;margin:0 0 12px;padding:12px}small{display:block;color:var(--muted);font-weight:400}
-.btn{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px 14px;transition:transform .1s,filter .2s}
-.btn:hover{filter:brightness(1.12)}.btn:active{transform:scale(.96)}.btn:disabled{opacity:.5;cursor:wait}
-.btn.primary{background:linear-gradient(120deg,#4f46e5,#9333ea);color:#fff;border:0}.btn.danger{color:#dc2626;border-color:#dc262655}
-.inline{display:inline-flex;gap:6px;align-items:center;margin:0 6px 6px 0}.inline input[type=datetime-local]{width:auto;margin:0;padding:7px}
-.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:12px;text-transform:uppercase}
-.badge{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:99px;background:rgba(148,163,184,.22);white-space:nowrap}
-.badge.ok{background:rgba(16,185,129,.16);color:#059669}.badge.warn{background:rgba(217,119,6,.16);color:#d97706}.badge.bad{background:rgba(220,38,38,.14);color:#dc2626}
-.badge.busy{background:rgba(79,70,229,.16);color:var(--brand);animation:pulse 1.4s infinite}
-.bad{color:#dc2626}.empty,.hint{color:var(--muted)}.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
-.tab{padding:6px 14px;border-radius:99px;border:1px solid var(--line);text-decoration:none;background:var(--card)}.tab.here{background:var(--brand);color:#fff}
-.checks{list-style:none;padding:0;margin:0}.checks li{padding:6px 0}.checks li:before{content:"○";margin-right:10px;color:#d97706;font-weight:700}.checks li.done:before{content:"✓";color:#059669}
-.meter{display:grid;grid-template-columns:1fr auto;margin-bottom:14px}.meter i{grid-column:1/-1;height:8px;background:var(--line);border-radius:9px;overflow:hidden}.meter u{display:block;height:100%;background:linear-gradient(90deg,#4f46e5,#db2777);transition:width .6s}
-video{display:block;max-width:100%;max-height:70vh;margin:auto;border-radius:12px;background:#000}progress{width:100%;margin-bottom:10px}
-.secret{display:flex;gap:6px;align-items:end}.secret input{flex:1}.test{border-top:1px dashed var(--line);padding-top:12px}.result{display:block;font-size:13px;margin-top:6px;overflow-wrap:anywhere}.result.ok{color:#059669}.result.bad{color:#dc2626}
-.savebar{position:sticky;bottom:0;padding:12px;background:var(--bg);text-align:right}
-.toast{position:fixed;top:16px;right:16px;max-width:min(420px,90vw);z-index:9;color:#fff;background:#059669;padding:12px 18px;border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.3);animation:slide .3s both,fade .4s 6s forwards}
-.toast.error{background:#dc2626;animation:slide .3s both}
-@keyframes rise{from{opacity:0;transform:translateY(10px)}}@keyframes slide{from{opacity:0;transform:translateX(24px)}}@keyframes fade{to{opacity:0;visibility:hidden}}@keyframes pulse{50%{opacity:.45}}
-@media (max-width:760px){.layout{display:block}aside{position:static;height:auto;display:flex;overflow-x:auto;gap:4px;padding:10px}aside b{display:none}aside a{white-space:nowrap}main{padding:14px}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-</style></head><body__REFRESH__>__TOAST__<div class="layout"><aside><b>▶ Autopost</b>__NAV__</aside><main><h1>__TITLE__</h1>__BODY__</main></div>
-<script>
-let dirty=false;document.addEventListener('input',()=>dirty=true);
-document.querySelectorAll('form[method=post]').forEach(f=>f.addEventListener('submit',e=>{
- if(f.dataset.confirm&&!confirm(f.dataset.confirm)){e.preventDefault();return}
- const b=f.querySelector('button.btn:not([type=button])');if(b)setTimeout(()=>b.disabled=true,0)}));
-document.querySelectorAll('.eye').forEach(b=>b.onclick=()=>{const i=b.previousElementSibling,s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Ẩn':'Hiện'});
-document.querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{const o=b.nextElementSibling;b.disabled=true;o.className='result';o.textContent='Đang kiểm tra…';
- try{const d=await(await fetch('/portal/test/'+b.dataset.test,{method:'POST'})).json();o.className='result '+(d.ok?'ok':'bad');o.textContent=d.message||d.error}
- catch(e){o.className='result bad';o.textContent='Không gọi được máy chủ'}b.disabled=false});
-document.querySelectorAll('form[data-upload]').forEach(f=>f.addEventListener('submit',e=>{e.preventDefault();
- const file=f.file.files[0],bar=f.querySelector('progress'),btn=f.querySelector('button');if(!file)return;
- if(file.size>200e6){alert('File lớn hơn 200 MB');return}
- const q=new URLSearchParams({name:file.name});if(f.caption){q.set('caption',f.caption.value);if(f.ai.checked)q.set('ai','1')}
- const x=new XMLHttpRequest();x.open('PUT',f.dataset.upload+'?'+q);btn.disabled=true;bar.hidden=false;
- x.upload.onprogress=p=>{if(p.lengthComputable)bar.value=p.loaded*100/p.total};
- x.onload=()=>{let d={};try{d=JSON.parse(x.responseText)}catch(e){}
-  if(x.status===201){location.href=d.next}else{alert(d.error||('Tải lên lỗi '+x.status));btn.disabled=false;bar.hidden=true}};
- x.onerror=()=>{alert('Mất kết nối khi tải lên');btn.disabled=false};x.send(file)}));
-if(document.body.dataset.refresh)setInterval(()=>{const playing=[...document.querySelectorAll('video')].some(v=>!v.paused);
- if(!dirty&&!playing&&!document.hidden)location.reload()},5000);
-</script></body></html>"""
+        feed = f'<ul class="timeline logs">{rows}</ul>' if rows else empty("Chưa có hoạt động nào.")
+        return "Nhật ký", card("Hoạt động gần đây", f"<p>n8n gọi lịch đăng lần cuối: <b>{seen}</b></p>" + feed), False

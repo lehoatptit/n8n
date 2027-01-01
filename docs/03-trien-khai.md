@@ -83,7 +83,7 @@ Nâng cấp từ bản cũ: Unpublish và Archive các workflow `W0`, `W1`, `W2`
 
 ## 5. Chạy thử lần đầu
 
-Mở `https://TEN-MIEN/portal` (user `admin`). Khi chưa có HTTPS, dùng đường hầm SSH, đừng nhập khóa qua HTTP.
+Mở `https://TEN-MIEN/portal` và đăng nhập (user `admin`, mật khẩu `REVIEW_PASSWORD`). Khi chưa có HTTPS, dùng đường hầm SSH, đừng nhập khóa qua HTTP.
 
 1. **Cấu hình:** nhập khóa Claude, ElevenLabs, Telegram, một nền tảng; lưu; bấm "Kiểm tra kết nối".
 2. **Ảnh nền:** tải lên ảnh hoặc clip bạn có quyền sử dụng.

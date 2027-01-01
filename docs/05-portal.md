@@ -25,6 +25,20 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 4. **Đăng:** đến giờ tự đăng; TikTok vào hộp nháp.
 5. **Xử lý sự cố:** Tổng quan → mở mục lỗi → thử lại, đổi giờ, hủy, hoặc xác nhận đã đăng.
 
+### Trạng thái thực của nội dung
+
+Sau khi duyệt, trạng thái hiển thị suy ra từ các bài đăng, theo thứ tự ưu tiên: **Đăng lỗi** → **Đang đăng** → **Chờ đăng** → **Nháp TikTok** → **Đã đăng** → **Đã hủy**. Tổng quan, danh sách video, huy hiệu trên menu và thanh tiến trình cùng dùng một hàm này.
+
+### Nối luồng
+
+| Từ | Đến | Thao tác |
+|---|---|---|
+| Đã từ chối | Chờ duyệt | Khôi phục |
+| Đã duyệt | thêm bài đăng | Đăng thêm nền tảng chưa có |
+| Bài chờ đăng | sửa nội dung | Sửa caption |
+| Nháp TikTok | Đã đăng | "Tôi đã đăng trên TikTok" |
+| Nền tảng bị gỡ cấu hình | giữ bài chờ | Cấu hình lại thì tự đăng tiếp |
+
 ## 4. Quy tắc bổ sung (nối tiếp tài liệu 01)
 
 | Mã | Quy tắc |
@@ -38,10 +52,13 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 | BR20 | Tắt "Tự viết kịch bản" thì n8n không tạo nội dung; bấm tay vẫn được |
 | BR21 | File tải lên phải là ảnh hoặc video đọc được, tối đa 200 MB |
 | BR22 | Thao tác xóa, từ chối, hủy phải xác nhận |
+| BR23 | Mỗi nội dung chỉ có một bài đăng trên mỗi nền tảng |
+| BR24 | Chỉ sửa caption khi bài đang chờ và chưa gửi gì lên nền tảng |
+| BR25 | Bài của nền tảng chưa cấu hình được giữ lại, không tính là lỗi |
 
 ## 5. Quyết định kiến trúc
 
 - Việc gọi Claude chuyển từ n8n vào ứng dụng, để khóa, mô hình và phong cách sửa được trên portal và kiểm thử được. n8n giữ vai trò hẹn giờ.
 - Ứng dụng gọi API bằng HTTP của thư viện chuẩn (không dùng SDK) để không thêm phụ thuộc, giống các dịch vụ khác trong dự án.
 - `/review` và `/setup` chuyển hướng sang `/portal`, tránh hai giao diện song song.
-- Đăng nhập giữ HTTP Basic (user `admin`). Một người dùng; đăng xuất bằng cách đóng trình duyệt.
+- Đăng nhập bằng trang `/portal/login` (user `admin`, mật khẩu `REVIEW_PASSWORD`). Phiên cookie HttpOnly, hết hạn sau 7 ngày, đăng xuất được, đổi mật khẩu là mất phiên cũ. Sai 10 lần trong 5 phút thì tạm khóa 5 phút (tính chung, vì chỉ có một người dùng; kẻ tấn công có thể làm bạn phải chờ).

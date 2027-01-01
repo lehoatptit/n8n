@@ -1,5 +1,4 @@
 """HTTP: API cho n8n, portal quản trị, file media cho nền tảng."""
-import base64
 import hmac
 import json
 import re
@@ -9,9 +8,10 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from . import settings
+from .auth import Auth, Locked, login_page, safe_next
 from .core import Config, notify, now
 from .portal import Portal
 from .service import Rejected, Service
@@ -20,12 +20,14 @@ MAX_UPLOAD = 200_000_000
 MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch bản, trang sẽ tự cập nhật",
             "delete": "Đã xóa", "update": "Đã lưu ý tưởng", "retry": "Đang thử lại",
             "script": "Đang dựng lại video", "approve": "Đã duyệt và lên lịch", "reject": "Đã từ chối",
-            "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng", "settings": "Đã lưu và áp dụng ngay"}
+            "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng",
+            "restore": "Đã khôi phục, video chờ duyệt", "platforms": "Đã thêm vào lịch đăng", "settings": "Đã lưu và áp dụng ngay"}
 
 
 def make_handler(service: Service):
     cfg = service.cfg
     portal = Portal(service)
+    auth = Auth(service.db, cfg)
     flash = {}  # một người dùng: thông báo cho lần tải trang kế tiếp
 
     def background(target, *args):
@@ -59,19 +61,46 @@ def make_handler(service: Service):
             return self.rfile.read(length)
 
         def authorized(self, path):
-            got = self.headers.get("Authorization", "")
             if path.startswith("/api/"):
+                got = self.headers.get("Authorization", "")
                 ok = bool(cfg.api_token) and hmac.compare_digest(got.encode(), f"Bearer {cfg.api_token}".encode())
                 if not ok:
                     self.reply(401, {"error": "unauthorized"})
                 return ok
-            expected = "Basic " + base64.b64encode(f"admin:{cfg.review_password}".encode()).decode()
-            ok = bool(cfg.review_password) and hmac.compare_digest(got.encode(), expected.encode())
-            if not ok:
+            if auth.valid(self.headers):
+                return True
+            if self.command == "PUT" or path.startswith("/portal/test/"):  # gọi từ script
+                self.reply(401, {"error": "phiên đăng nhập đã hết, hãy tải lại trang"})
+            else:
+                target = safe_next(self.path) if self.command in ("GET", "HEAD") else "/portal"
+                self.redirect("/portal/login" + ("" if target == "/portal" else "?next=" + quote(target)))
+            return False
+
+        def over_https(self):
+            return self.headers.get("Origin", "").startswith("https://")
+
+        def show_login(self, next_url, error="", code=200):
+            host = urlsplit("//" + self.headers.get("Host", "")).hostname
+            # Sau proxy không biết chắc là HTTPS: để trình duyệt tự ẩn cảnh báo.
+            self.reply(code, login_page(next_url, error, host not in ("localhost", "127.0.0.1", "::1")),
+                       "text/html", [("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"),
+                                     ("Referrer-Policy", "same-origin")])
+
+        def login(self, raw):
+            if not self.same_origin():
+                return
+            data = {k: v[0] for k, v in parse_qs(raw.decode(errors="replace")).items()}
+            target = safe_next(data.get("next", ""))
+            try:
+                token = auth.login(data.get("user", ""), data.get("password", ""))
+            except Locked:
+                service.log("Tạm khóa đăng nhập do sai quá nhiều lần", level="error")
+                return self.show_login(target, "Sai quá nhiều lần. Thử lại sau 5 phút.", 429)
+            if not token:
                 time.sleep(0.5)  # làm chậm dò mật khẩu
-                self.reply(401, "Cần đăng nhập", "text/plain",
-                           [("WWW-Authenticate", 'Basic realm="autopost", charset="UTF-8"')])
-            return ok
+                return self.show_login(target, "Sai tên đăng nhập hoặc mật khẩu.", 401)
+            self.reply(303, "", "text/plain",
+                       [("Location", target), ("Set-Cookie", auth.cookie(token, self.over_https()))])
 
         def do_HEAD(self):
             self.do_GET()
@@ -83,6 +112,11 @@ def make_handler(service: Service):
                     return self.reply(200, {"ok": True})
                 if path.startswith("/media/"):
                     return self.media(path[7:])
+                if path == "/portal/login":
+                    if auth.valid(self.headers):
+                        return self.redirect("/portal")
+                    query = parse_qs(urlsplit(self.path).query)
+                    return self.show_login(safe_next(query.get("next", [""])[0]))
                 if not self.authorized(path):
                     return
                 if path == "/" or path == "/setup" or path == "/review" or path.startswith("/review/"):
@@ -99,6 +133,14 @@ def make_handler(service: Service):
             path = urlsplit(self.path).path
             try:
                 raw = self.body()
+                if path == "/portal/login":
+                    return self.login(raw)
+                if path == "/portal/logout":
+                    if self.same_origin():
+                        auth.logout(self.headers)
+                        self.reply(303, "", "text/plain", [("Location", "/portal/login"),
+                                                           ("Set-Cookie", auth.cookie("", self.over_https()))])
+                    return
                 if not self.authorized(path):
                     return
                 if path.startswith("/api/"):
@@ -176,7 +218,7 @@ def make_handler(service: Service):
             query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": portal.schedule,
                      "assets": portal.assets, "settings": portal.settings_form, "logs": portal.logs,
-                     "videos": lambda: portal.videos(query.get("status", ""))}
+                     "videos": lambda: portal.videos(query.get("status", ""), query.get("q", ""))}
             if m := re.fullmatch(r"video/(\d{1,12})", route):
                 try:
                     active, (title, body, refresh) = "videos", portal.detail(int(m[1]))
@@ -225,7 +267,7 @@ def make_handler(service: Service):
             elif path == "/portal/assets/delete":
                 service.delete_asset(first.get("name", ""))
                 done, target = "delete", "/portal/assets"
-            elif m := re.fullmatch(r"/portal/video/(\d{1,12})/(write|delete|update|retry|script|approve|reject|back)", path):
+            elif m := re.fullmatch(r"/portal/video/(\d{1,12})/(write|delete|update|retry|script|approve|reject|back|restore|platforms)", path):
                 cid, done = int(m[1]), m[2]
                 target = f"/portal/video/{cid}"
                 if done == "write":
@@ -244,16 +286,23 @@ def make_handler(service: Service):
                 elif done == "script":
                     service.edit_script(cid, data.get("voiceover", []))
                     background(service.render, cid)
-                elif done == "approve":
+                elif done in ("approve", "platforms"):
                     captions = {p: first.get(f"caption_{p}", "").replace("\r\n", "\n") for p in data.get("platform", [])}
-                    service.approve(cid, captions, portal.parse_when(first.get("when", "")) or now())
+                    action = service.approve if done == "approve" else service.add_platforms
+                    action(cid, captions, portal.parse_when(first.get("when", "")) or now())
+                elif done == "restore":
+                    service.restore_rejected(cid)
                 elif done == "reject":
                     service.reject(cid)
                 else:
                     service.back_to_review(cid)
-            elif m := re.fullmatch(r"/portal/job/(\d{1,12})/(now|reschedule|cancel|restore|published|retry)", path):
+            elif m := re.fullmatch(r"/portal/job/(\d{1,12})/(now|reschedule|cancel|restore|published|retry|caption|confirm)", path):
                 job_id, action, done = int(m[1]), m[2], "job"
-                if action in ("published", "retry"):
+                if action == "caption":
+                    service.set_caption(job_id, first.get("caption", "").replace("\r\n", "\n"))
+                elif action == "confirm":
+                    service.confirm_inbox(job_id)
+                elif action in ("published", "retry"):
                     service.resolve(job_id, action)
                 else:
                     service.job_action(job_id, action, portal.parse_when(first.get("when", "")))

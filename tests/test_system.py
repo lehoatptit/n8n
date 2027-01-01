@@ -3,7 +3,6 @@
 Chạy: python -m unittest discover -s tests -v   (cần ffmpeg, ffprobe trong PATH
 hoặc biến FFMPEG, FFPROBE)
 """
-import base64
 import http.client
 import json
 import os
@@ -180,7 +179,7 @@ class Base(unittest.TestCase):
         if auth == "api":
             headers["Authorization"] = "Bearer " + "t" * 32
         elif auth == "user":
-            headers["Authorization"] = "Basic " + base64.b64encode(b"admin:" + b"p" * 12).decode()
+            headers["Cookie"] = self.session()
         data = body if isinstance(body, bytes) else (json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request(self.url + path, data=data, headers=headers, method=method)
 
@@ -193,6 +192,24 @@ class Base(unittest.TestCase):
                 return res.status, res.read()
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read()
+
+    def login(self, user="admin", password="p" * 12, next_url="", origin=True, extra=None):
+        """Trả (status, headers, body) của lần gửi form đăng nhập."""
+        conn = http.client.HTTPConnection(urllib.parse.urlsplit(self.url).netloc, timeout=10)
+        headers = {"Content-Type": "application/x-www-form-urlencoded", **(extra or {})}
+        if origin:
+            headers.setdefault("Origin", self.url)
+        body = urllib.parse.urlencode({"user": user, "password": password, "next": next_url})
+        conn.request("POST", "/portal/login", body, headers)
+        res = conn.getresponse()
+        result = res.status, dict(res.headers), res.read().decode()
+        conn.close()
+        return result
+
+    def session(self):
+        if not getattr(self, "_cookie", None):
+            self._cookie = self.login()[1]["Set-Cookie"].split(";")[0]
+        return self._cookie
 
     def post(self, path, fields):
         data = urllib.parse.urlencode(fields).encode()
@@ -207,8 +224,7 @@ class Base(unittest.TestCase):
 
     def raw_get(self, path):
         conn = http.client.HTTPConnection(urllib.parse.urlsplit(self.url).netloc, timeout=10)
-        auth = "Basic " + base64.b64encode(b"admin:" + b"p" * 12).decode()
-        conn.request("GET", path, headers={"Authorization": auth})
+        conn.request("GET", path, headers={"Cookie": self.session()})
         response = conn.getresponse()
         headers = dict(response.headers)
         response.read()
@@ -460,8 +476,8 @@ class SystemTest(Base):
         self.assertEqual(self.http("POST", "/api/tick", {}, auth=None)[0], 401)
         self.assertEqual(self.http("POST", "/api/tick", {}, auth="user")[0], 401)
         for path in ("/portal", "/portal/settings", "/portal/video/1", "/portal/logs"):
-            self.assertEqual(self.http("GET", path, auth=None)[0], 401, path)
-            self.assertEqual(self.http("GET", path, auth="api")[0], 401, path)
+            self.assertEqual(self.http("GET", path, auth=None)[0], 303, path)
+            self.assertEqual(self.http("GET", path, auth="api")[0], 303, path)
         for origin in (None, "https://evil.example"):
             headers = {"Origin": origin} if origin else {}
             self.assertEqual(self.http("POST", "/portal/ideas/add", b"topics=x", "user", headers)[0], 403)
