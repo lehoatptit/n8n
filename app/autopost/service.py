@@ -3,7 +3,7 @@ import json
 import re
 import threading
 
-from . import video
+from . import settings, video
 from .core import ApiError, Config, DB, notify, now
 from .platforms import ADAPTERS
 
@@ -51,6 +51,7 @@ class Service:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.db = DB(cfg)
+        settings.apply(cfg, settings.load(cfg))  # cấu hình lưu từ web ghi đè .env
         self.render_lock = threading.Lock()
         self.tick_lock = threading.Lock()
 
@@ -182,6 +183,8 @@ class Service:
             return {"busy": True}
         try:
             t = now()
+            # Trang tổng quan dùng mốc này để biết n8n còn gọi đều.
+            self.db.run("insert or replace into kv(key,value) values('last_tick',?)", str(t))
             due = self.db.all(
                 "select id from job where status in ('queued','working') and scheduled_at<=? "
                 "and next_at<=? and locked_until<=? order by scheduled_at, id limit 10", t, t, t)

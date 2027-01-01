@@ -40,6 +40,8 @@ Sinh `APP_API_TOKEN` và `N8N_ENCRYPTION_KEY` bằng `openssl rand -hex 32`. Lư
 
 Bước 2-3 chưa được kiểm chứng trong dự án này; đối chiếu tài liệu TikTok. Để trống nền tảng nào thì hệ thống bỏ qua nền tảng đó.
 
+Các giá trị ở mục này (trừ khóa Claude) có thể nhập trên web tại `/setup` sau khi khởi động; giá trị lưu trên web ghi đè `.env` và có hiệu lực ngay. Chỉ nhập qua HTTPS hoặc đường hầm SSH.
+
 ## 3. Khởi động
 
 ```bash
@@ -94,6 +96,8 @@ docker compose exec app python -c "from autopost.core import Config;from autopos
 ```
 
 ## 6. Vận hành
+
+Trang tổng quan: `https://TEN-MIEN/review/overview` (tự làm mới mỗi phút): tình trạng hệ thống, việc cần xử lý, bài sắp đăng và đã đăng.
 
 ```bash
 docker compose logs -f app

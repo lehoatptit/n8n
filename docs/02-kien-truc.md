@@ -57,7 +57,8 @@ PostgreSQL là lựa chọn đúng khi có nhiều người dùng hoặc nhiều
 
 ## 6. Bảo mật
 
-- Chỉ `/review`, `/media`, `/health` lộ ra internet. `/api` và giao diện n8n chỉ truy cập nội bộ.
+- Chỉ `/review`, `/setup`, `/media`, `/health` lộ ra internet. `/api` và giao diện n8n chỉ truy cập nội bộ.
 - `/review` dùng mật khẩu và kiểm tra `Origin`. `/api` dùng Bearer token.
 - Bí mật nằm trong `.env` (không đưa lên git). Token TikTok đã làm mới lưu trong SQLite, **không mã hóa**: bảo vệ thư mục dữ liệu và bản sao lưu.
+- Trang `/setup` ghi vào `DATA_DIR/settings.json` (quyền 600, **không mã hóa**), không hiển thị lại khóa bí mật, không cho đổi mật khẩu hay địa chỉ API. Ai có mật khẩu trang duyệt thì thay được token.
 - File trong `/media` công khai cho ai biết tên ngẫu nhiên, vì Instagram cần tải về.

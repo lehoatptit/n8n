@@ -149,7 +149,7 @@ class SystemTest(unittest.TestCase):
                "GRAPH_BASE": self.fake.url, "TIKTOK_BASE": self.fake.url, "TTS_BASE": self.fake.url,
                "TELEGRAM_BASE": self.fake.url, "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1",
                "FB_PAGE_ID": "page", "FB_PAGE_TOKEN": "tok", "IG_USER_ID": "ig", "TIKTOK_CLIENT_KEY": "k",
-               "TIKTOK_CLIENT_SECRET": "s", "TIKTOK_REFRESH_TOKEN": "r1", "TTS_VOICE_ID": "v",
+               "TIKTOK_CLIENT_SECRET": "s", "TIKTOK_REFRESH_TOKEN": "r1", "TTS_VOICE_ID": "v", "ELEVENLABS_API_KEY": "k",
                "FFMPEG": FFMPEG, "FFPROBE": FFPROBE}
         self.cfg = Config(env)
         self.svc = Service(self.cfg)
@@ -433,6 +433,67 @@ class SystemTest(unittest.TestCase):
             self.assertEqual(self.http("GET", path, auth=None)[0], 404, path)
         self.assertEqual(self.http("POST", "/api/ideas", b"not json")[0], 400)
         self.assertEqual(self.http("POST", "/api/ideas", [1])[0], 400)
+
+    def test_overview_shows_work_and_health(self):
+        self.assertEqual(self.http("GET", "/review/overview", auth=None)[0], 401)
+        page = self.http("GET", "/review/overview", auth="user")[1].decode()
+        self.assertIn("chưa thấy chạy", page)
+        self.svc.add_idea("<b>x</b>")
+        self.approved(["facebook"], at=now() + 3600)
+        self.svc.import_video("good.mp4", "c")
+        self.tick()
+        status, body = self.http("GET", "/review/overview", auth="user")
+        page = body.decode()
+        self.assertEqual(status, 200)
+        for text in ("đang chạy", "chờ duyệt", "queued", "ý tưởng: <b>1</b>"):
+            self.assertIn(text, page)
+        self.assertNotIn("<b>x</b>", page)
+
+    def test_settings_page_saves_without_leaking_secrets(self):
+        self.assertEqual(self.http("GET", "/setup", auth=None)[0], 401)
+        secret = "EAAsecretTOKEN1234567890"
+
+        def post(fields, origin=self.url):
+            return self.http("POST", "/setup", urllib.parse.urlencode(fields).encode(),
+                             auth="user", headers={"Origin": origin})
+
+        self.assertEqual(post({"FB_PAGE_TOKEN": secret}, "https://evil.example")[0], 403)
+        self.assertEqual(self.cfg.fb_token, "tok")
+        self.assertEqual(post({"FB_PAGE_TOKEN": secret, "FB_DAILY_CAP": "7", "FB_PAGE_ID": ""})[0], 303)
+        self.assertEqual((self.cfg.fb_token, self.cfg.caps["facebook"], self.cfg.fb_page_id), (secret, 7, "page"))
+        page = self.http("GET", "/setup", auth="user")[1].decode()
+        self.assertNotIn(secret, page)
+        self.assertIn("••••7890", page)
+        again = Service(Config({"DATA_DIR": str(self.dir)}))
+        self.assertEqual((again.cfg.fb_token, again.cfg.caps["facebook"]), (secret, 7), "giữ sau khi khởi động lại")
+        post({"clear_FB_PAGE_TOKEN": "on"})
+        self.assertNotIn("facebook", self.cfg.enabled_platforms())
+
+    def test_settings_rejects_bad_values_and_protected_keys(self):
+        def post(fields):
+            return self.http("POST", "/setup", urllib.parse.urlencode(fields).encode(),
+                             auth="user", headers={"Origin": self.url})
+
+        status, body = post({"FB_PAGE_ID": "../me", "IG_USER_ID": "123456"})
+        self.assertEqual(status, 200)
+        self.assertIn("Sai định dạng", body.decode())
+        self.assertEqual(self.cfg.ig_user_id, "ig", "sai một ô thì không lưu gì")
+        self.assertEqual(post({"TIKTOK_DAILY_CAP": "99"})[0], 200)
+        post({"GRAPH_BASE": "https://evil.example", "REVIEW_PASSWORD": "x" * 20, "APP_API_TOKEN": "y" * 20})
+        self.assertEqual((self.cfg.graph, self.cfg.review_password), (self.fake.url, "p" * 12))
+
+    def test_settings_connection_test(self):
+        def test(name):
+            return json.loads(self.http("POST", f"/setup/test/{name}", b"", auth="user",
+                                        headers={"Origin": self.url})[1])
+
+        self.assertTrue(test("telegram")["ok"])
+        self.assertTrue(test("tiktok")["ok"])
+        self.fake.faults["/v1/voices/v"] = 401
+        result = test("tts")
+        self.assertFalse(result["ok"])
+        self.assertIn("401", result["message"])
+        self.assertFalse(test("facebook")["ok"], "phản hồi thiếu dữ liệu")
 
     def test_media_supports_range(self):
         cid = self.svc.import_video("good.mp4", "c")
