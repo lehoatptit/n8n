@@ -107,7 +107,8 @@ def render(cfg, content_id, scenes):
         for i, scene in enumerate(scenes):
             voice = work / f"v{i}.mp3"
             tts(cfg, scene["voiceover"], voice)
-            seconds = float(probe(cfg, voice)["format"]["duration"]) + 0.25
+            # Video phải dài tối thiểu 3 giây: kéo dài cảnh nếu lời đọc quá ngắn.
+            seconds = max(float(probe(cfg, voice)["format"]["duration"]) + 0.25, 3.2 / len(scenes))
             if backgrounds:
                 bg = backgrounds[(content_id + i) % len(backgrounds)]
                 loop = ["-loop", "1"] if bg.suffix.lower() in IMAGES else ["-stream_loop", "-1"]

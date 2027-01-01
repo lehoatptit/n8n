@@ -8,23 +8,30 @@ Lệnh chạy:
 python -m unittest discover -s tests -v
 ```
 
-Kết quả: **25/25 đạt**. Các vai BA, kiến trúc sư, dev và tester đều do cùng một trợ lý AI thực hiện, nên đây không phải kiểm thử độc lập.
+Kết quả: **43/43 đạt**. Các vai BA, kiến trúc sư, dev và tester đều do cùng một trợ lý AI thực hiện, nên đây không phải kiểm thử độc lập.
 
 ## Phạm vi đã kiểm
 
 | Nhóm | Nội dung |
 |---|---|
-| Luồng chính | Ý tưởng → dựng video thật → duyệt qua HTTP → đăng 3 nền tảng (AC01, AC02, AC09) |
-| Chống đăng trùng | Duyệt hai lần, mất phản hồi, chết giữa chừng, khóa job, chạy song song (AC03, AC05, BR02, BR03) |
-| Lỗi | 429/503, 400, tải lên đứt, mất file, TTS lỗi (AC06, AC07) |
-| Quy tắc | Lịch, hạn mức, caption, chuẩn video, trần kịch bản, phản hồi AI sai (AC04, AC08, BR01, BR04, BR05, BR11, BR12) |
-| Bảo mật | Thiếu hoặc sai xác thực, CSRF, path traversal, XSS, dữ liệu sai |
+| Luồng chính | Thêm ý tưởng → AI viết (giả lập) → dựng video thật → duyệt → đăng 3 nền tảng |
+| Portal | Mọi trang, thêm/sửa/xóa, sửa lời đọc, lên lịch, đổi giờ, hủy, khôi phục, đưa về chờ duyệt, tải video và ảnh nền, cấu hình, kiểm tra kết nối (BR14-BR22) |
+| Chống đăng trùng | Duyệt hai lần, bấm đồng thời, mất phản hồi, chết giữa chừng, khóa bài |
+| Lỗi | AI 429/401, giọng đọc lỗi, API 4xx/5xx, file hỏng |
+| Bảo mật | Thiếu hoặc sai xác thực, CSRF (POST và PUT), path traversal, XSS, khóa bí mật không hiển thị lại |
+| Trình duyệt | Thêm ý tưởng, dựng, phát video, duyệt, tải ảnh, kiểm tra kết nối, cỡ điện thoại 375px (dịch vụ giả lập) |
 
 ## Lỗi tìm thấy khi kiểm thử
 
 | Lỗi | Xử lý |
 |---|---|
 | Phụ đề có ô vuông ở cuối mỗi dòng (phát hiện khi xem khung hình) | Vẽ từng dòng riêng; đã xem lại khung hình |
+| Lời đọc quá ngắn tạo video dưới 3 giây, bị loại | Tự kéo dài cảnh tối thiểu |
+| File rác đặt đuôi .png được nhận làm ảnh nền | Giải mã thử một khung hình |
+| Tải video hỏng để lại bản ghi lỗi | Xóa bản ghi, ghi nhật ký |
+| "Thử lại" video tải sẵn đổi trạng thái rồi mới báo lỗi | Kiểm tra trước khi đổi |
+| AI lỗi tạm thời vẫn trừ vào trần kịch bản ngày | Hoàn lại lượt |
+| Trang tự tải lại làm ngắt video đang xem | Không tải lại khi video đang phát |
 
 ## CHƯA kiểm thử
 
@@ -33,8 +40,9 @@ Phải làm trên VPS trước khi coi là chạy thật:
 | Việc | Cách kiểm | Đạt khi |
 |---|---|---|
 | Docker build và compose | `docker compose up -d --build` | Ba dịch vụ chạy, `/health` trả ok |
-| Import workflow vào n8n 3.7.9 | Lệnh import, chạy tay W0, W1, W2 | Không node nào báo lỗi |
-| Claude API thật | Chạy W1 | Nội dung sang `rendering` |
+| `deploy/n8n-setup.sh` trên n8n 3.7.9 | Chạy script, Publish, chạy tay | Không node nào báo lỗi |
+| Tải video lớn qua nginx | Tải file trên 10 MB | Không lỗi 413 |
+| Claude API thật | Bấm "Viết & dựng ngay" | Video chờ duyệt |
 | Giọng đọc tiếng Việt | Nghe video | Phát âm chấp nhận được |
 | Facebook, Instagram, TikTok thật | Đăng từng nền tảng một | Bài xuất hiện đúng |
 | Telegram | Tạo một video | Nhận được link |

@@ -1,5 +1,5 @@
 {$DOMAIN} {
-	@public path / /review /review/* /setup /setup/* /media/* /health
+	@public path / /review /review/* /setup /portal /portal/* /media/* /health
 	handle @public {
 		reverse_proxy app:8000
 	}

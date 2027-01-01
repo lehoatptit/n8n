@@ -1,0 +1,180 @@
+{
+  "id": "autopostAll",
+  "name": "Autopost - Hẹn giờ",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "Mỗi 30 phút",
+      "name": "Mỗi 30 phút",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "AI viết kịch bản",
+      "name": "AI viết kịch bản",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://app:8000/api/generate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "autopostApiCred",
+          "name": "Autopost API"
+        }
+      }
+    },
+    {
+      "id": "Mỗi 2 phút",
+      "name": "Mỗi 2 phút",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "Đăng bài đến hạn",
+      "name": "Đăng bài đến hạn",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://app:8000/api/tick",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={}",
+        "options": {
+          "timeout": 900000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "autopostApiCred",
+          "name": "Autopost API"
+        }
+      }
+    },
+    {
+      "id": "Khi lỗi",
+      "name": "Khi lỗi",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "Báo lỗi về app",
+      "name": "Báo lỗi về app",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://app:8000/api/alert",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: $json.workflow.name + ': ' + ($json.execution?.error?.message || $json.trigger?.error?.message || '') }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "autopostApiCred",
+          "name": "Autopost API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Mỗi 30 phút": {
+      "main": [
+        [
+          {
+            "node": "AI viết kịch bản",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mỗi 2 phút": {
+      "main": [
+        [
+          {
+            "node": "Đăng bài đến hạn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Khi lỗi": {
+      "main": [
+        [
+          {
+            "node": "Báo lỗi về app",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

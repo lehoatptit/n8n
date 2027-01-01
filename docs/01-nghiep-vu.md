@@ -13,7 +13,7 @@ Một người dùng (chủ tài khoản) sản xuất video dọc ngắn và đ
 | Tác nhân | Vai trò |
 |---|---|
 | Chủ tài khoản | Nhập ý tưởng, duyệt, bấm đăng trên TikTok, xử lý cảnh báo |
-| n8n | Chạy lịch, gọi AI, gọi ứng dụng |
+| n8n | Hẹn giờ, gọi ứng dụng |
 | Ứng dụng autopost | Giữ trạng thái, dựng video, đăng bài |
 | Nền tảng và dịch vụ AI | Facebook, Instagram, TikTok, Claude, ElevenLabs |
 

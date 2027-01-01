@@ -40,7 +40,7 @@ Sinh `APP_API_TOKEN` và `N8N_ENCRYPTION_KEY` bằng `openssl rand -hex 32`. Lư
 
 Bước 2-3 chưa được kiểm chứng trong dự án này; đối chiếu tài liệu TikTok. Để trống nền tảng nào thì hệ thống bỏ qua nền tảng đó.
 
-Các giá trị ở mục này (trừ khóa Claude) có thể nhập trên web tại `/setup` sau khi khởi động; giá trị lưu trên web ghi đè `.env` và có hiệu lực ngay. Chỉ nhập qua HTTPS hoặc đường hầm SSH.
+Các giá trị ở mục này có thể nhập trên web tại `/portal/settings` sau khi khởi động; giá trị lưu trên web ghi đè `.env` và có hiệu lực ngay. Chỉ nhập qua HTTPS hoặc đường hầm SSH.
 
 ## 3. Khởi động
 
@@ -51,14 +51,25 @@ curl https://TEN-MIEN/health
 
 Kết quả mong đợi: `{"ok": true}`.
 
-Chép ảnh hoặc clip nền (bạn có quyền sử dụng):
+### Nếu máy chủ đã có nginx giữ cổng 80/443
 
-```bash
-docker compose exec app mkdir -p /data/assets /data/inbox
-docker compose cp ./hinh-nen/. app:/data/assets/
+Tắt dịch vụ caddy, mở ứng dụng ở `127.0.0.1:8010` bằng `docker-compose.override.yml`, rồi thêm vào khối `server` của nginx:
+
+```nginx
+location /portal { proxy_pass http://127.0.0.1:8010; proxy_set_header Host $host; client_max_body_size 200m; proxy_request_buffering off; }
+location /media/ { proxy_pass http://127.0.0.1:8010; proxy_set_header Host $host; }
+location /health { proxy_pass http://127.0.0.1:8010; }
 ```
 
-## 4. Cấu hình n8n
+Thiếu `client_max_body_size` thì tải video lên sẽ lỗi 413.
+
+## 4. Cấu hình n8n (một lần)
+
+n8n chỉ hẹn giờ. Nạp credential và workflow bằng một lệnh:
+
+```bash
+sh deploy/n8n-setup.sh
+```
 
 Giao diện n8n không mở ra internet. Từ máy bạn:
 
@@ -66,38 +77,25 @@ Giao diện n8n không mở ra internet. Từ máy bạn:
 ssh -L 5678:127.0.0.1:5678 user@IP-VPS
 ```
 
-Mở http://localhost:5678, tạo tài khoản chủ. Import workflow:
+Mở http://localhost:5678, tạo tài khoản chủ nếu chưa có, mở **Autopost - Hẹn giờ** và bấm **Publish**.
 
-```bash
-docker compose exec n8n n8n import:workflow --separate --input=/workflows
-```
-
-Tạo hai credential loại **Header Auth**:
-
-| Tên | Header | Giá trị |
-|---|---|---|
-| `Autopost API` | `Authorization` | `Bearer <APP_API_TOKEN>` |
-| `Anthropic` | `x-api-key` | khóa Claude API |
-
-Mở từng workflow, chọn lại credential ở mỗi node HTTP, chạy thử, rồi **Publish**. Kiểm tra W1 và W2 đặt Error Workflow là W0.
+Nâng cấp từ bản cũ: Unpublish và Archive các workflow `W0`, `W1`, `W2`. Workflow gộp cũ được ghi đè.
 
 ## 5. Chạy thử lần đầu
 
-1. Mở `https://TEN-MIEN/review` (user `admin`), thêm một ý tưởng.
-2. Chạy W1 bằng tay. Chờ tin Telegram.
-3. Xem video, chỉ chọn **một** nền tảng, duyệt để đăng ngay.
-4. Kiểm tra bài trên nền tảng, rồi mới bật nền tảng tiếp theo.
+Mở `https://TEN-MIEN/portal` (user `admin`). Khi chưa có HTTPS, dùng đường hầm SSH, đừng nhập khóa qua HTTP.
 
-Đăng video đã dựng sẵn:
+1. **Cấu hình:** nhập khóa Claude, ElevenLabs, Telegram, một nền tảng; lưu; bấm "Kiểm tra kết nối".
+2. **Ảnh nền:** tải lên ảnh hoặc clip bạn có quyền sử dụng.
+3. **Ý tưởng:** thêm một ý tưởng, bấm "Viết & dựng ngay".
+4. **Video:** xem, chỉ chọn **một** nền tảng, duyệt.
+5. Kiểm tra bài trên nền tảng, rồi mới bật nền tảng tiếp theo.
 
-```bash
-docker compose cp video.mp4 app:/data/inbox/
-docker compose exec app python -c "from autopost.core import Config;from autopost.service import Service;Service(Config()).import_video('video.mp4','Caption #hashtag')"
-```
+Video đã dựng sẵn: tải lên ở trang **Video**.
 
 ## 6. Vận hành
 
-Trang tổng quan: `https://TEN-MIEN/review/overview` (tự làm mới mỗi phút): tình trạng hệ thống, việc cần xử lý, bài sắp đăng và đã đăng.
+Trang **Tổng quan** cho biết còn thiếu gì, việc cần xử lý, bài sắp đăng. Trang **Nhật ký** cho biết n8n gọi lần cuối lúc nào.
 
 ```bash
 docker compose logs -f app
@@ -106,7 +104,7 @@ docker compose cp app:/data ./backup-app
 docker compose start app
 ```
 
-Sao lưu định kỳ dữ liệu ứng dụng, volume `n8n_data` và file `.env`. Bản sao lưu chứa token, cất nơi an toàn. Video trong `/data/media` không tự xóa: theo dõi dung lượng.
+Sao lưu định kỳ dữ liệu ứng dụng, volume `n8n_data` và file `.env`. Bản sao lưu chứa token, cất nơi an toàn. Video trong `/data/media` không tự xóa sau khi đăng: theo dõi dung lượng.
 
 Cập nhật:
 
@@ -119,8 +117,9 @@ docker compose up -d --build
 
 | Hiện tượng | Kiểm tra |
 |---|---|
-| Không có HTTPS | DNS, cổng 80/443, `docker compose logs caddy` |
-| W1 báo 401 | Credential `Autopost API` hoặc `Anthropic` |
-| Video lỗi khi dựng | `ELEVENLABS_API_KEY`, `TTS_VOICE_ID`, log của app |
+| Không có HTTPS | DNS, cổng 80/443, log caddy hoặc certbot |
+| n8n báo "invalid credential" hoặc 401 | Chạy lại `sh deploy/n8n-setup.sh` |
+| Không tự viết kịch bản | Khóa Claude, công tắc "Tự viết kịch bản", hạn mức ngày, workflow đã Publish |
+| Video lỗi khi dựng | Khóa ElevenLabs, voice ID, trang Nhật ký |
 | Instagram `ERROR` | URL `/media/...` tải được từ ngoài không |
-| Job `needs_check` | Xem trên trang, rồi bấm "Đã thấy" hoặc "đăng lại" |
+| Bài "Cần kiểm tra" | Xem trên nền tảng, rồi bấm "Đã thấy trên trang" hoặc "Đăng lại" |

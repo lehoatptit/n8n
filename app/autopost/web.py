@@ -1,38 +1,35 @@
-"""HTTP: API cho n8n, trang duyệt cho người dùng, file media cho nền tảng."""
+"""HTTP: API cho n8n, portal quản trị, file media cho nền tảng."""
 import base64
 import hmac
-import html
 import json
 import re
 import shutil
+import tempfile
 import threading
 import time
-from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import settings
 from .core import Config, notify, now
+from .portal import Portal
 from .service import Rejected, Service
 
-PAGE = """<!doctype html><html lang="vi"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Duyệt video</title>
-<style>body{{font:16px system-ui;max-width:640px;margin:auto;padding:16px}}textarea{{width:100%;height:90px}}
-video{{width:100%;max-height:70vh}}table{{width:100%;border-collapse:collapse}}
-td,th{{border-bottom:1px solid #ddd;padding:6px;text-align:left}}.bad{{color:#b00020}}.ok{{color:#0a7a30}}button{{padding:10px 18px;margin:6px 6px 6px 0}}</style>
-<p><a href="/review/overview">Tổng quan</a> · <a href="/review">Danh sách</a> · <a href="/setup">Cấu hình</a></p>{body}</html>"""
-
-
-def esc(value):
-    return html.escape(str(value or ""), quote=True)
+MAX_UPLOAD = 200_000_000
+MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch bản, trang sẽ tự cập nhật",
+            "delete": "Đã xóa", "update": "Đã lưu ý tưởng", "retry": "Đang thử lại",
+            "script": "Đang dựng lại video", "approve": "Đã duyệt và lên lịch", "reject": "Đã từ chối",
+            "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng", "settings": "Đã lưu và áp dụng ngay"}
 
 
 def make_handler(service: Service):
     cfg = service.cfg
-    tz = timezone(timedelta(hours=cfg.tz_offset))
+    portal = Portal(service)
+    flash = {}  # một người dùng: thông báo cho lần tải trang kế tiếp
 
-    def start_render(content_id):
-        threading.Thread(target=service.render, args=(content_id,), daemon=True).start()
+    def background(target, *args):
+        threading.Thread(target=target, args=args, daemon=True).start()
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 60
@@ -88,17 +85,12 @@ def make_handler(service: Service):
                     return self.media(path[7:])
                 if not self.authorized(path):
                     return
-                if path == "/api/ideas/next":
-                    return self.reply(200, service.next_idea())
-                if path == "/setup":
-                    saved = urlsplit(self.path).query == "saved=1"
-                    return self.settings_page(saved=saved)
-                if path == "/review/overview":
-                    return self.page(self.overview(), [("Refresh", "60")])
-                if path in ("/", "/review"):
-                    return self.page(self.index())
-                if m := re.fullmatch(r"/review/(\d+)", path):
-                    return self.page(self.detail(int(m[1])))
+                if path == "/" or path == "/setup" or path == "/review" or path.startswith("/review/"):
+                    if m := re.fullmatch(r"/review/(\d+)", path):
+                        return self.redirect(f"/portal/video/{m[1]}", 302)
+                    return self.redirect("/portal/settings" if path == "/setup" else "/portal", 302)
+                if path == "/portal" or path.startswith("/portal/"):
+                    return self.show(path[7:].strip("/"))
                 self.reply(404, {"error": "not found"})
             except Rejected as exc:
                 self.reply(400, {"error": str(exc)})
@@ -111,165 +103,166 @@ def make_handler(service: Service):
                     return
                 if path.startswith("/api/"):
                     return self.api(path, json.loads(raw or b"{}"))
-                # Chống CSRF: form phải gửi từ chính trang này.
-                origin = self.headers.get("Origin", "")
-                if urlsplit(origin).netloc != self.headers.get("Host"):
-                    return self.reply(403, {"error": "origin không hợp lệ"})
+                if not self.same_origin():
+                    return
+                if m := re.fullmatch(r"/portal/test/(ai|facebook|instagram|tiktok|tts|telegram)", path):
+                    ok, message = settings.test_connection(service, m[1])
+                    return self.reply(200, {"ok": ok, "message": message})
                 self.form(path, parse_qs(raw.decode(), keep_blank_values=True))
             except Rejected as exc:
+                if path.startswith("/portal/"):  # hiện lỗi ngay trên trang vừa thao tác
+                    flash["next"] = ("error", str(exc))
+                    back = urlsplit(self.headers.get("Referer", "")).path
+                    return self.redirect(back if back.startswith("/portal") else "/portal")
                 self.reply(400, {"error": str(exc)})
-            except (ValueError, KeyError, TypeError, AttributeError):
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                if path.startswith("/portal/"):
+                    flash["next"] = ("error", "dữ liệu không hợp lệ")
+                    return self.redirect("/portal")
                 self.reply(400, {"error": "dữ liệu không hợp lệ"})
+
+        def do_PUT(self):
+            url = urlsplit(self.path)
+            temp = None
+            try:
+                if not self.authorized(url.path) or not self.same_origin():
+                    return
+                kind = {"/portal/upload/video": "video", "/portal/upload/asset": "asset"}.get(url.path)
+                if not kind:
+                    return self.reply(404, {"error": "not found"})
+                query = {k: v[0] for k, v in parse_qs(url.query).items()}
+                name = Path(query.get("name", "")).name
+                length = int(self.headers.get("Content-Length") or 0)
+                if not 0 < length <= MAX_UPLOAD:
+                    return self.reply(413, {"error": "file trống hoặc lớn hơn 200 MB"})
+                folder = cfg.data / ("inbox" if kind == "video" else "tmp")
+                folder.mkdir(parents=True, exist_ok=True)
+                suffix = Path(name).suffix.lower()[:8]
+                with tempfile.NamedTemporaryFile(dir=folder, suffix=suffix, delete=False) as handle:
+                    temp = Path(handle.name)
+                    while length:
+                        chunk = self.rfile.read(min(length, 1 << 20))
+                        if not chunk:
+                            raise Rejected("tải lên bị đứt giữa chừng")
+                        handle.write(chunk)
+                        length -= len(chunk)
+                if kind == "asset":
+                    service.add_asset(name, temp)
+                    target = "/portal/assets"
+                else:
+                    cid = service.import_video(temp.name, query.get("caption", ""), query.get("ai") == "1")
+                    service.db.update("content", cid, topic=name[:200] or "Video tải lên")
+                    target = f"/portal/video/{cid}"
+                self.reply(201, {"next": target})
+            except Rejected as exc:
+                self.reply(400, {"error": str(exc)})
+            except (ValueError, OSError):
+                self.reply(400, {"error": "không nhận được file"})
+            finally:
+                if temp:
+                    temp.unlink(missing_ok=True)
+
+        def same_origin(self):
+            # Chống CSRF: thao tác phải gửi từ chính trang này.
+            if urlsplit(self.headers.get("Origin", "")).netloc == self.headers.get("Host"):
+                return True
+            self.reply(403, {"error": "origin không hợp lệ"})
+            return False
+
+        def redirect(self, target, code=303):
+            self.reply(code, "", "text/plain", [("Location", target)])
+
+        def show(self, route):
+            query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+            pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": portal.schedule,
+                     "assets": portal.assets, "settings": portal.settings_form, "logs": portal.logs,
+                     "videos": lambda: portal.videos(query.get("status", ""))}
+            if m := re.fullmatch(r"video/(\d{1,12})", route):
+                try:
+                    active, (title, body, refresh) = "videos", portal.detail(int(m[1]))
+                except Rejected as exc:
+                    flash["next"] = ("error", str(exc))
+                    return self.redirect("/portal/videos")
+            elif route in pages:
+                active, (title, body, refresh) = route, pages[route]()
+            else:
+                return self.reply(404, {"error": "not found"})
+            document = portal.page(active, title, body, flash.pop("next", None), refresh)
+            self.reply(200, document, "text/html", [
+                ("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "same-origin")])
 
         def api(self, path, data):
             if path == "/api/ideas":
                 return self.reply(201, {"id": service.add_idea(data["topic"], data.get("material", ""))})
-            if m := re.fullmatch(r"/api/content/(\d+)/script", path):
-                service.save_script(int(m[1]), data)
-                start_render(int(m[1]))
-                return self.reply(202, {"id": int(m[1]), "status": "rendering"})
+            if path == "/api/generate":
+                content_id = service.auto_claim()
+                if content_id:
+                    background(service.write, content_id)
+                return self.reply(202, {"id": content_id})
             if path == "/api/import":
                 return self.reply(201, {"id": service.import_video(
                     data["file"], data["caption"], data.get("ai_generated", False))})
             if path == "/api/tick":
                 return self.reply(200, service.tick())
             if path == "/api/alert":
-                notify(cfg, "n8n lỗi: " + str(data.get("message", ""))[:1000])
+                message = str(data.get("message", ""))[:1000]
+                service.log("n8n lỗi: " + message, level="error")
+                notify(cfg, "n8n lỗi: " + message)
                 return self.reply(200, {"ok": True})
             self.reply(404, {"error": "not found"})
 
         def form(self, path, data):
             first = {k: v[0] for k, v in data.items()}
-            if path == "/setup":
+            if path == "/portal/settings":
                 errors = settings.save(service, first)
                 if errors:
-                    return self.settings_page(errors=errors)
-                target = "/setup?saved=1"
-            elif m := re.fullmatch(r"/setup/test/(facebook|instagram|tiktok|tts|telegram)", path):
-                ok, message = settings.test_connection(service, m[1])
-                return self.reply(200, {"ok": ok, "message": message})
-            elif path == "/review/idea":
-                service.add_idea(first.get("topic", ""), first.get("material", ""))
-                target = "/review"
-            elif m := re.fullmatch(r"/review/(\d+)/(approve|reject)", path):
-                content_id = int(m[1])
-                if m[2] == "reject":
-                    service.reject(content_id)
-                else:
-                    when = first.get("when", "")
-                    scheduled = datetime.fromisoformat(when).replace(tzinfo=tz).timestamp() if when else now()
+                    raise Rejected("chưa lưu, sai định dạng: " + ", ".join(errors))
+                service.log("Đổi cấu hình")
+                done, target = "settings", "/portal/settings"
+            elif path == "/portal/ideas/add":
+                service.add_ideas(first.get("topics", ""), first.get("material", ""))
+                done, target = "add", "/portal/ideas"
+            elif path == "/portal/assets/delete":
+                service.delete_asset(first.get("name", ""))
+                done, target = "delete", "/portal/assets"
+            elif m := re.fullmatch(r"/portal/video/(\d{1,12})/(write|delete|update|retry|script|approve|reject|back)", path):
+                cid, done = int(m[1]), m[2]
+                target = f"/portal/video/{cid}"
+                if done == "write":
+                    service.claim_for_writing(cid)
+                    background(service.write, cid)
+                elif done == "delete":
+                    service.delete_content(cid)
+                    target = "/portal/videos"
+                    if urlsplit(self.headers.get("Referer", "")).path == "/portal/ideas":
+                        target = "/portal/ideas"
+                elif done == "update":
+                    service.update_idea(cid, first.get("topic", ""), first.get("material", ""))
+                elif done == "retry":
+                    if service.retry_content(cid) == "rendering":
+                        background(service.render, cid)
+                elif done == "script":
+                    service.edit_script(cid, data.get("voiceover", []))
+                    background(service.render, cid)
+                elif done == "approve":
                     captions = {p: first.get(f"caption_{p}", "").replace("\r\n", "\n") for p in data.get("platform", [])}
-                    service.approve(content_id, captions, scheduled)
-                target = f"/review/{content_id}"
-            elif m := re.fullmatch(r"/review/job/(\d+)/(published|retry)", path):
-                service.resolve(int(m[1]), m[2])
-                target = "/review"
+                    service.approve(cid, captions, portal.parse_when(first.get("when", "")) or now())
+                elif done == "reject":
+                    service.reject(cid)
+                else:
+                    service.back_to_review(cid)
+            elif m := re.fullmatch(r"/portal/job/(\d{1,12})/(now|reschedule|cancel|restore|published|retry)", path):
+                job_id, action, done = int(m[1]), m[2], "job"
+                if action in ("published", "retry"):
+                    service.resolve(job_id, action)
+                else:
+                    service.job_action(job_id, action, portal.parse_when(first.get("when", "")))
+                content = int(first.get("content") or 0)
+                target = f"/portal/video/{content}" if content else "/portal/schedule"
             else:
                 return self.reply(404, {"error": "not found"})
-            self.reply(303, "", "text/plain", [("Location", target)])
-
-        def page(self, body, headers=()):
-            self.reply(200, PAGE.format(body=body), "text/html", [("Cache-Control", "no-store"), *headers])
-
-        def settings_page(self, **state):
-            self.reply(200, settings.render(cfg, **state), "text/html", [
-                ("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "same-origin")])
-
-        def overview(self):
-            db, t = service.db, now()
-            fmt = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%d/%m %H:%M")
-
-            def flag(good, yes, no):
-                return f'<span class="{"ok" if good else "bad"}">{yes if good else no}</span>'
-
-            def table(heads, rows):
-                if not rows:
-                    return "<p>Không có.</p>"
-                head = "".join(f"<th>{h}</th>" for h in heads)
-                body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
-                return f"<table><tr>{head}</tr>{body}</table>"
-
-            def link(cid, text):
-                return f'<a href="/review/{cid}">#{cid} {esc(text)}</a>'
-
-            last = db.one("select value from kv where key='last_tick'")
-            alive = bool(last) and t - float(last["value"]) < 600
-            enabled = cfg.enabled_platforms()
-            health = [
-                ["Lịch đăng (n8n W2)", flag(alive, "đang chạy", "chưa thấy chạy trong 10 phút")
-                 + (f" · lần cuối {fmt(float(last['value']))}" if last else "")],
-                ["Giọng đọc", flag(cfg.tts_key and cfg.tts_voice, "đã cấu hình", "thiếu khóa")],
-                ["Telegram", flag(cfg.telegram_token and cfg.telegram_chat, "đã cấu hình", "thiếu khóa")],
-            ]
-            for p in ("facebook", "instagram", "tiktok"):
-                used = db.one("select count(*) n from job where platform=? and done_at>?", p, t - 86400)["n"]
-                health.append([p, flag(p in enabled, "đã cấu hình", "chưa cấu hình")
-                               + f" · 24 giờ qua: {used}/{cfg.caps[p]}"])
-            scripts = db.one("select count(*) n from content where scripted_at>?", t - 86400)["n"]
-            health.append(["Kịch bản AI 24 giờ", f"{scripts}/{cfg.max_scripts}"])
-
-            todo = [[link(r["id"], r["topic"]), "chờ duyệt", ""] for r in
-                    db.all("select * from content where status='review' order by id")]
-            todo += [[link(r["id"], r["topic"]), "nội dung lỗi", esc(r["error"])[:160]] for r in
-                     db.all("select * from content where status='failed' order by id desc limit 10")]
-            todo += [[link(r["content_id"], r["topic"]), f'{r["platform"]}: {r["status"]}', esc(r["error"])[:160]]
-                     for r in db.all("select j.*, c.topic from job j join content c on c.id=j.content_id "
-                                     "where j.status in ('failed','needs_check') order by j.id desc limit 20")]
-            upcoming = [[fmt(r["scheduled_at"]), r["platform"], link(r["content_id"], r["topic"]), r["status"]]
-                        for r in db.all("select j.*, c.topic from job j join content c on c.id=j.content_id "
-                                        "where j.status in ('queued','working') order by j.scheduled_at limit 20")]
-            done = [[fmt(r["done_at"]), r["platform"], link(r["content_id"], r["topic"]),
-                     "nháp TikTok" if r["status"] == "inbox" else "đã đăng"]
-                    for r in db.all("select j.*, c.topic from job j join content c on c.id=j.content_id "
-                                    "where j.done_at is not null order by j.done_at desc limit 10")]
-            names = {"idea": "ý tưởng", "scripting": "đang viết", "rendering": "đang dựng",
-                     "review": "chờ duyệt", "approved": "đã duyệt", "rejected": "từ chối", "failed": "lỗi"}
-            counts = db.all("select status, count(*) n from content group by status")
-            summary = " · ".join(f'{names.get(r["status"], r["status"])}: <b>{r["n"]}</b>' for r in counts)
-            return (f"<h2>Tổng quan vận hành</h2><p>{summary or 'Chưa có nội dung.'}</p>"
-                    + "<h3>Hệ thống</h3>" + table(["Mục", "Tình trạng"], health)
-                    + "<h3>Cần bạn xử lý</h3>" + table(["Nội dung", "Việc", "Chi tiết"], todo)
-                    + "<h3>Sắp đăng</h3>" + table(["Giờ", "Nền tảng", "Nội dung", "Trạng thái"], upcoming)
-                    + "<h3>Đăng gần đây</h3>" + table(["Giờ", "Nền tảng", "Nội dung", "Kết quả"], done)
-                    + "<p>Trang tự làm mới mỗi phút.</p>")
-
-        def index(self):
-            rows = service.db.all("select * from content order by id desc limit 50")
-            items = "".join(f'<li><a href="/review/{r["id"]}">#{r["id"]} {esc(r["topic"])}</a> — {r["status"]}</li>'
-                            for r in rows)
-            return ('<h2>Thêm ý tưởng</h2><form method="post" action="/review/idea">'
-                    '<input name="topic" placeholder="Chủ đề" required size="40">'
-                    '<textarea name="material" placeholder="Tư liệu nguồn"></textarea><button>Thêm</button></form>'
-                    f"<h2>Nội dung</h2><ul>{items}</ul>")
-
-        def detail(self, content_id):
-            c = service.get(content_id)
-            script = json.loads(c["script"]) if c["script"] else {}
-            out = f'<h2>#{c["id"]} {esc(c["topic"])}</h2><p>Trạng thái: {c["status"]} {esc(c["error"])}</p>'
-            if c["video"]:
-                out += f'<video controls preload="metadata" src="/media/{esc(c["video"])}"></video>'
-            flags = "".join(f"<li>{esc(f)}</li>" for f in script.get("fact_flags", []))
-            if flags:
-                out += f"<h3>Cần kiểm chứng</h3><ul>{flags}</ul>"
-            if c["status"] == "review":
-                out += f'<form method="post" action="/review/{c["id"]}/approve">'
-                for p in cfg.enabled_platforms():
-                    out += (f'<p><label><input type="checkbox" name="platform" value="{p}" checked> {p}'
-                            f'{" (chỉ vào hộp nháp)" if p == "tiktok" else ""}</label>'
-                            f'<textarea name="caption_{p}">{esc(script.get("captions", {}).get(p))}</textarea></p>')
-                if not cfg.enabled_platforms():
-                    out += "<p>Chưa cấu hình nền tảng nào trong .env</p>"
-                out += (f'<p>Giờ đăng (UTC{cfg.tz_offset:+g}, để trống = ngay): '
-                        '<input type="datetime-local" name="when"></p><button>Duyệt và lên lịch</button></form>'
-                        f'<form method="post" action="/review/{c["id"]}/reject"><button>Từ chối</button></form>')
-            for j in service.db.all("select * from job where content_id=?", content_id):
-                when = datetime.fromtimestamp(j["scheduled_at"], tz).strftime("%d/%m %H:%M")
-                out += f'<p><b>{j["platform"]}</b> {when} — {j["status"]} {esc(j["error"])}</p>'
-                if j["status"] in ("needs_check", "failed"):
-                    out += (f'<form method="post" action="/review/job/{j["id"]}/published"><button>Đã thấy trên trang'
-                            f'</button></form><form method="post" action="/review/job/{j["id"]}/retry">'
-                            "<button>Chưa đăng, đăng lại</button></form>")
-            return out
+            flash["next"] = ("ok", MESSAGES[done])
+            self.redirect(target)
 
         def media(self, name):
             if not re.fullmatch(r"[\w-]+\.mp4", name, re.ASCII):
@@ -307,6 +300,7 @@ def main():
     if len(cfg.api_token) < 16 or len(cfg.review_password) < 10:
         raise SystemExit("Đặt APP_API_TOKEN (>=16 ký tự) và REVIEW_PASSWORD (>=10 ký tự) trong .env")
     service = Service(cfg)
+    service.recover()
     for content_id in service.pending_renders():  # dựng dở trước khi khởi động lại
         threading.Thread(target=service.render, args=(content_id,), daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8000), make_handler(service)).serve_forever()

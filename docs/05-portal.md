@@ -1,0 +1,47 @@
+# Portal quản trị vận hành: phân tích nghiệp vụ
+
+## 1. Mục tiêu
+
+Người vận hành làm mọi việc hằng ngày tại `/portal`, không cần sửa `.env`, không cần mở n8n hay SSH.
+
+## 2. Màn hình
+
+| Màn hình | Đường dẫn | Việc làm được |
+|---|---|---|
+| Tổng quan | `/portal` | Việc còn thiếu để chạy, việc cần xử lý, bài sắp đăng, đã đăng |
+| Ý tưởng | `/portal/ideas` | Thêm (một hoặc nhiều dòng), sửa, xóa, viết và dựng ngay |
+| Video | `/portal/videos` | Lọc theo trạng thái, tải video dựng sẵn lên |
+| Chi tiết | `/portal/video/<id>` | Xem, sửa lời đọc, duyệt, lên lịch, từ chối, xử lý lỗi, quản lý bài đăng |
+| Lịch đăng | `/portal/schedule` | Đăng ngay, đổi giờ, hủy, khôi phục |
+| Ảnh nền | `/portal/assets` | Tải lên, xóa ảnh và clip nền |
+| Cấu hình | `/portal/settings` | Khóa API, tài khoản, phong cách nội dung, hạn mức, kiểm tra kết nối |
+| Nhật ký | `/portal/logs` | Ai làm gì, lỗi gì, lúc nào |
+
+## 3. Luồng chính
+
+1. **Thiết lập lần đầu:** Tổng quan liệt kê việc còn thiếu → Cấu hình → kiểm tra kết nối → tải ảnh nền.
+2. **Sản xuất:** thêm ý tưởng → "Viết & dựng ngay" (hoặc n8n tự chạy) → nhận video chờ duyệt.
+3. **Duyệt:** xem video → sửa lời đọc nếu cần (dựng lại) → chọn nền tảng, caption, giờ → duyệt.
+4. **Đăng:** đến giờ tự đăng; TikTok vào hộp nháp.
+5. **Xử lý sự cố:** Tổng quan → mở mục lỗi → thử lại, đổi giờ, hủy, hoặc xác nhận đã đăng.
+
+## 4. Quy tắc bổ sung (nối tiếp tài liệu 01)
+
+| Mã | Quy tắc |
+|---|---|
+| BR14 | Chỉ sửa ý tưởng khi chưa viết hoặc đang lỗi |
+| BR15 | Chỉ xóa nội dung chưa có bài đăng nào |
+| BR16 | Chỉ sửa lời đọc khi chờ duyệt hoặc lỗi; sửa xong phải dựng lại và duyệt lại |
+| BR17 | Chỉ hủy hoặc đổi giờ bài đang chờ và chưa gửi lệnh đăng |
+| BR18 | Chỉ đưa nội dung về chờ duyệt khi mọi bài đều đã hủy hoặc thất bại mà chưa gửi lệnh đăng |
+| BR19 | Lỗi AI tạm thời: ý tưởng quay lại hàng chờ, không mất |
+| BR20 | Tắt "Tự viết kịch bản" thì n8n không tạo nội dung; bấm tay vẫn được |
+| BR21 | File tải lên phải là ảnh hoặc video đọc được, tối đa 200 MB |
+| BR22 | Thao tác xóa, từ chối, hủy phải xác nhận |
+
+## 5. Quyết định kiến trúc
+
+- Việc gọi Claude chuyển từ n8n vào ứng dụng, để khóa, mô hình và phong cách sửa được trên portal và kiểm thử được. n8n giữ vai trò hẹn giờ.
+- Ứng dụng gọi API bằng HTTP của thư viện chuẩn (không dùng SDK) để không thêm phụ thuộc, giống các dịch vụ khác trong dự án.
+- `/review` và `/setup` chuyển hướng sang `/portal`, tránh hai giao diện song song.
+- Đăng nhập giữ HTTP Basic (user `admin`). Một người dùng; đăng xuất bằng cách đóng trình duyệt.

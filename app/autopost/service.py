@@ -1,9 +1,10 @@
 """Quy tắc nghiệp vụ: ý tưởng, kịch bản, duyệt, đăng."""
 import json
+import os
 import re
 import threading
 
-from . import settings, video
+from . import ai, settings, video
 from .core import ApiError, Config, DB, notify, now
 from .platforms import ADAPTERS
 
@@ -79,6 +80,107 @@ class Service:
             c.execute("update content set status='scripting', scripted_at=? where id=?", (now(), row["id"]))
             return dict(row)
 
+    def log(self, message, content_id=None, level="info"):
+        self.db.run("insert into event(at,level,content_id,message) values(?,?,?,?)",
+                    now(), level, content_id, message[:600])
+        self.db.run("delete from event where id <= (select max(id) from event) - 2000")
+
+    def add_ideas(self, text, material=""):
+        """Mỗi dòng là một ý tưởng."""
+        topics = [line.strip() for line in text.splitlines() if line.strip()]
+        if not topics:
+            raise Rejected("thiếu chủ đề")
+        if len(topics) > 100 or any(len(t) > 300 for t in topics) or len(material) > 20000:
+            raise Rejected("tối đa 100 ý tưởng, mỗi dòng 300 ký tự, tư liệu 20000 ký tự")
+        return [self.add_idea(t, material) for t in topics]
+
+    def update_idea(self, content_id, topic, material):
+        if not topic.strip() or len(topic) > 300 or len(material) > 20000:
+            raise Rejected("chủ đề trống hoặc nội dung quá dài")
+        if not self.db.run("update content set topic=?, material=? where id=? and status in ('idea','failed')",
+                           topic.strip(), material.strip(), content_id):
+            raise Rejected("chỉ sửa được ý tưởng chưa viết hoặc đang lỗi")
+
+    def delete_content(self, content_id):
+        content = self.get(content_id)
+        with self.db.tx() as c:
+            c.execute("begin immediate")
+            if c.execute("select 1 from job where content_id=?", (content_id,)).fetchone():
+                raise Rejected("nội dung đã có bài đăng, không xóa được")
+            if not c.execute("delete from content where id=? and status in ('idea','review','rejected','failed')",
+                             (content_id,)).rowcount:
+                raise Rejected("nội dung đang được xử lý, thử lại sau")
+        if content["video"]:
+            (self.cfg.data / "media" / content["video"]).unlink(missing_ok=True)
+        self.log(f"Xóa nội dung #{content_id}: {content['topic']}")
+
+    def claim_for_writing(self, content_id):
+        """Giữ chỗ một ý tưởng cụ thể (bấm tay), vẫn trong trần chi phí ngày."""
+        if not self.cfg.ai_key:
+            raise Rejected("chưa nhập khóa Claude API trong Cấu hình")
+        with self.db.tx() as c:
+            c.execute("begin immediate")
+            used = c.execute("select count(*) from content where scripted_at>?", (now() - DAY,)).fetchone()[0]
+            if used >= self.cfg.max_scripts:
+                raise Rejected(f"đã đạt {self.cfg.max_scripts} kịch bản trong 24 giờ (đổi trong Cấu hình)")
+            if not c.execute("update content set status='scripting', scripted_at=?, error=null "
+                             "where id=? and status='idea'", (now(), content_id)).rowcount:
+                raise Rejected("ý tưởng này đang được xử lý hoặc đã viết")
+
+    def auto_claim(self):
+        """n8n gọi định kỳ. Trả về id đã giữ chỗ hoặc None."""
+        if self.cfg.auto_generate != "on" or not self.cfg.ai_key:
+            return None
+        return self.next_idea().get("id")
+
+    def write(self, content_id):
+        """Gọi AI rồi dựng video. Chạy trong luồng nền."""
+        content = self.get(content_id)
+        if content["status"] != "scripting":
+            return
+        try:
+            response = ai.write_script(self.cfg, content["topic"], content["material"])
+            self.save_script(content_id, response)
+        except ApiError as exc:
+            if exc.transient:  # giữ lại ý tưởng để lần sau viết
+                self.db.update("content", content_id, status="idea", scripted_at=None, error=str(exc)[:1000])
+                self.log(f"AI lỗi tạm thời: {exc}", content_id, "error")
+            else:
+                self.fail_content(content_id, str(exc))
+            return
+        except Rejected as exc:
+            if self.get(content_id)["status"] == "scripting":
+                self.fail_content(content_id, str(exc))
+            return
+        self.render(content_id)
+
+    def retry_content(self, content_id):
+        """failed -> dựng lại nếu đã có kịch bản, ngược lại quay về ý tưởng."""
+        content = self.get(content_id)
+        has_scenes = bool(content["script"]) and "scenes" in json.loads(content["script"])
+        if content["script"] and not has_scenes:
+            raise Rejected("video nhập sẵn bị lỗi: hãy tải file lên lại")
+        status = "rendering" if has_scenes else "idea"
+        if not self.db.run("update content set status=?, error=null where id=? and status='failed'",
+                           status, content_id):
+            raise Rejected("chỉ thử lại được nội dung đang lỗi")
+        return status
+
+    def edit_script(self, content_id, voiceovers):
+        content = self.get(content_id)
+        script = json.loads(content["script"]) if content["script"] else {}
+        if "scenes" not in script:
+            raise Rejected("nội dung này không có lời đọc để sửa")
+        lines = [v.strip() for v in voiceovers if v.strip()]
+        if not lines or len(lines) > 20 or sum(map(len, lines)) > 1800:
+            raise Rejected("cần 1-20 cảnh, tổng lời đọc tối đa 1800 ký tự")
+        script["scenes"] = [{"voiceover": v} for v in lines]
+        if not self.db.run("update content set script=?, status='rendering', error=null "
+                           "where id=? and status in ('review','failed')",
+                           json.dumps(script, ensure_ascii=False), content_id):
+            raise Rejected("chỉ sửa được khi đang chờ duyệt hoặc lỗi")
+        self.log("Sửa lời đọc, dựng lại", content_id)
+
     def save_script(self, content_id, response):
         content = self.get(content_id)
         if content["status"] != "scripting":
@@ -101,7 +203,17 @@ class Service:
                 self.fail_content(content_id, str(exc))
                 return
             self.db.update("content", content_id, video=name, status="review", error=None)
-            notify(self.cfg, f"Video #{content_id} chờ duyệt: {self.cfg.public_url}/review/{content_id}")
+            if content["video"]:
+                (self.cfg.data / "media" / content["video"]).unlink(missing_ok=True)
+            self.announce(content_id)
+
+    def announce(self, content_id):
+        self.log("Video chờ duyệt", content_id)
+        notify(self.cfg, f"Video #{content_id} chờ duyệt: {self.cfg.public_url}/portal/video/{content_id}")
+
+    def recover(self):
+        """Gọi lúc khởi động: việc viết kịch bản dở quay về hàng chờ."""
+        self.db.run("update content set status='idea', scripted_at=null where status='scripting'")
 
     def pending_renders(self):
         return [r["id"] for r in self.db.all("select id from content where status='rendering'")]
@@ -121,10 +233,11 @@ class Service:
         try:
             name = video.publish_file(self.cfg, source, content_id)
         except Exception as exc:
-            self.fail_content(content_id, str(exc))
+            self.db.run("delete from content where id=?", content_id)
+            self.log(f"Từ chối file {filename}: {exc}", level="error")
             raise Rejected(str(exc)) from None
         self.db.update("content", content_id, video=name, status="review")
-        notify(self.cfg, f"Video #{content_id} chờ duyệt: {self.cfg.public_url}/review/{content_id}")
+        self.announce(content_id)
         return content_id
 
     def get(self, content_id):
@@ -135,6 +248,7 @@ class Service:
 
     def fail_content(self, content_id, error):
         self.db.update("content", content_id, status="failed", error=error[:1000])
+        self.log(f"Lỗi: {error}", content_id, "error")
         notify(self.cfg, f"Nội dung #{content_id} lỗi: {error[:500]}")
 
     # --- duyệt ---
@@ -157,10 +271,81 @@ class Service:
             c.executemany(
                 "insert into job(content_id,platform,caption,scheduled_at) values(?,?,?,?)",
                 [(content_id, p, text, scheduled_at) for p, text in captions.items()])
+        self.log("Duyệt: " + ", ".join(captions), content_id)
 
     def reject(self, content_id):
         if not self.db.run("update content set status='rejected' where id=? and status='review'", content_id):
             raise Rejected("nội dung không ở trạng thái chờ duyệt")
+        self.log("Từ chối", content_id)
+
+    # --- quản lý bài đăng ---
+
+    def job_action(self, job_id, action, when=None):
+        job = self.db.one("select * from job where id=?", job_id)
+        if not job:
+            raise Rejected("không tìm thấy bài đăng")
+        idle = "publish_sent=0 and locked_until<=?"
+        if action == "cancel":
+            done = self.db.run(f"update job set status='cancelled' where id=? and status='queued' and {idle}",
+                               job_id, now())
+        elif action in ("reschedule", "now"):
+            when = now() if action == "now" else when
+            if when is None:
+                raise Rejected("chưa chọn giờ")
+            done = self.db.run("update job set scheduled_at=?, next_at=0, error=null where id=? "
+                               f"and status='queued' and {idle}", when, job_id, now())
+        elif action == "restore":
+            done = self.db.run("update job set status='queued', next_at=0, attempts=0, error=null "
+                               "where id=? and status='cancelled'", job_id)
+        else:
+            raise Rejected("thao tác không hợp lệ")
+        if not done:
+            raise Rejected("bài đang được xử lý hoặc đã đăng, không thao tác được")
+        self.log(f"{job['platform']}: {action}", job["content_id"])
+
+    def back_to_review(self, content_id):
+        with self.db.tx() as c:
+            c.execute("begin immediate")
+            blocked = c.execute("select 1 from job where content_id=? and (status not in ('cancelled','failed') "
+                                "or publish_sent=1)", (content_id,)).fetchone()
+            if blocked:
+                raise Rejected("còn bài đang chờ hoặc đã đăng; hủy các bài đang chờ trước")
+            if not c.execute("update content set status='review' where id=? and status='approved'",
+                             (content_id,)).rowcount:
+                raise Rejected("nội dung không ở trạng thái đã duyệt")
+            c.execute("delete from job where content_id=?", (content_id,))
+        self.log("Đưa về chờ duyệt", content_id)
+
+    # --- file tải lên ---
+
+    def add_asset(self, name, source):
+        """source: file tạm đã nhận đủ. Chỉ giữ ảnh/video mà FFmpeg đọc được."""
+        clean = re.sub(r"[^\w.-]+", "-", name).strip(".-")[-60:]
+        suffix = ("." + clean.rsplit(".", 1)[-1].lower()) if "." in clean else ""
+        if suffix not in video.IMAGES | video.CLIPS:
+            raise Rejected("chỉ nhận jpg, png, webp, mp4, mov, webm")
+        try:
+            info = video.probe(self.cfg, source)
+            assert any(s.get("codec_type") == "video" and s.get("width", 0) > 0 for s in info["streams"])
+            # ffprobe đoán theo đuôi file: phải giải mã được thật một khung hình.
+            video.run([self.cfg.ffmpeg, "-v", "error", "-xerror", "-i", str(source), "-frames:v", "1",
+                       "-f", "null", "-"])
+        except (RuntimeError, AssertionError, KeyError, ValueError):
+            raise Rejected("file không phải ảnh hoặc video hợp lệ") from None
+        folder = self.cfg.data / "assets"
+        folder.mkdir(parents=True, exist_ok=True)
+        if (folder / clean).exists():
+            clean = f"{int(now() * 1000)}-{clean}"
+        os.replace(source, folder / clean)
+        self.log(f"Tải ảnh nền: {clean}")
+        return clean
+
+    def delete_asset(self, name):
+        target = next((p for p in video.assets(self.cfg) if p.name == name), None)
+        if not target:
+            raise Rejected("không tìm thấy file")
+        target.unlink()
+        self.log(f"Xóa ảnh nền: {name}")
 
     def resolve(self, job_id, action):
         """Người quyết định cho job needs_check hoặc failed."""
@@ -174,6 +359,7 @@ class Service:
                            attempts=0, next_at=0, started_at=None, error=None)
         else:
             raise Rejected("thao tác không hợp lệ")
+        self.log(f"{job['platform']}: người dùng chọn {action}", job["content_id"])
 
     # --- đăng ---
 
@@ -253,6 +439,9 @@ class Service:
     def report(self, job, changes):
         status = changes.get("status")
         head = f"Video #{job['content_id']} · {job['platform']}"
+        if status in ("published", "inbox", "failed", "needs_check"):
+            self.log(f"{job['platform']}: {status} {changes.get('error') or ''}", job["content_id"],
+                     "error" if status in ("failed", "needs_check") else "info")
         if status == "published":
             notify(self.cfg, f"{head}: đã đăng")
         elif status == "inbox":
@@ -262,4 +451,4 @@ class Service:
                              f"{job['caption']}")
         elif status in ("failed", "needs_check"):
             notify(self.cfg, f"{head}: {status} - {changes.get('error', '')[:500]}\n"
-                             f"{self.cfg.public_url}/review/{job['content_id']}")
+                             f"{self.cfg.public_url}/portal/video/{job['content_id']}")

@@ -4,6 +4,7 @@ Chạy: python -m unittest discover -s tests -v   (cần ffmpeg, ffprobe trong P
 hoặc biến FFMPEG, FFPROBE)
 """
 import base64
+import http.client
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -65,7 +67,12 @@ class Fake:
         path = urllib.parse.urlsplit(h.path).path
         form = dict(urllib.parse.parse_qsl(body.decode("latin1"))) if h.command == "POST" else {}
         key, data = path, {}
-        if "text-to-speech" in path:
+        if path == "/v1/messages":
+            key, data = "ai", llm()
+            self.ai_request = json.loads(body)
+        elif path.startswith("/v1/models/"):
+            key, data = "ai_model", {"id": path.rsplit("/", 1)[1]}
+        elif "text-to-speech" in path:
             key = "tts"
         elif path.endswith("/sendMessage"):
             key = "telegram"
@@ -124,7 +131,7 @@ def llm(stop="end_turn", script=None):
 
 
 @unittest.skipUnless(FFMPEG and FFPROBE, "thiếu ffmpeg/ffprobe")
-class SystemTest(unittest.TestCase):
+class Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.shared = Path(tempfile.mkdtemp())
@@ -150,6 +157,7 @@ class SystemTest(unittest.TestCase):
                "TELEGRAM_BASE": self.fake.url, "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1",
                "FB_PAGE_ID": "page", "FB_PAGE_TOKEN": "tok", "IG_USER_ID": "ig", "TIKTOK_CLIENT_KEY": "k",
                "TIKTOK_CLIENT_SECRET": "s", "TIKTOK_REFRESH_TOKEN": "r1", "TTS_VOICE_ID": "v", "ELEVENLABS_API_KEY": "k",
+               "ANTHROPIC_BASE": self.fake.url, "ANTHROPIC_API_KEY": "sk-test-key",
                "FFMPEG": FFMPEG, "FFPROBE": FFPROBE}
         self.cfg = Config(env)
         self.svc = Service(self.cfg)
@@ -186,6 +194,36 @@ class SystemTest(unittest.TestCase):
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read()
 
+    def post(self, path, fields):
+        data = urllib.parse.urlencode(fields).encode()
+        return self.http("POST", path, data, "user", {"Origin": self.url})[0]
+
+    def view(self, path):
+        status, body = self.http("GET", path, auth="user")
+        if status == 303:  # http() không tự đi theo chuyển hướng
+            self.fail(f"{path} chuyển hướng")
+        self.assertEqual(status, 200, path)
+        return body.decode()
+
+    def raw_get(self, path):
+        conn = http.client.HTTPConnection(urllib.parse.urlsplit(self.url).netloc, timeout=10)
+        auth = "Basic " + base64.b64encode(b"admin:" + b"p" * 12).decode()
+        conn.request("GET", path, headers={"Authorization": auth})
+        response = conn.getresponse()
+        headers = dict(response.headers)
+        response.read()
+        conn.close()
+        return response.status, headers
+
+    def wait(self, content_id, status, seconds=90):
+        end = now() + seconds
+        while now() < end:
+            content = self.svc.get(content_id)
+            if content["status"] == status:
+                return content
+            time.sleep(0.2)
+        self.fail(f"#{content_id} không đạt {status}: {content['status']} {content['error']}")
+
     def approved(self, platforms=("facebook", "instagram", "tiktok"), at=None):
         cid = self.svc.import_video("good.mp4", "caption #a")
         self.svc.approve(cid, {p: f"caption {p}" for p in platforms}, at or now() - 1)
@@ -199,39 +237,38 @@ class SystemTest(unittest.TestCase):
             self.svc.db.run("update job set next_at=0")
             self.svc.tick()
 
+
+
+@unittest.skipUnless(FFMPEG and FFPROBE, "thiếu ffmpeg/ffprobe")
+class SystemTest(Base):
     # --- AC01-AC03: luồng chính qua HTTP ---
 
     def test_ac01_ac02_full_flow_from_idea_to_all_platforms(self):
         (self.dir / "assets").mkdir()
         shutil.copy(self.shared / "bg.png", self.dir / "assets")
-        self.assertEqual(self.http("POST", "/api/ideas", {"topic": "Chủ đề", "material": "Tư liệu"})[0], 201)
-        idea = json.loads(self.http("GET", "/api/ideas/next")[1])
-        self.assertEqual(idea["topic"], "Chủ đề")
-        self.assertEqual(json.loads(self.http("GET", "/api/ideas/next")[1]), {}, "ý tưởng đã giữ chỗ")
-        self.svc.save_script(idea["id"], llm())
-        self.svc.render(idea["id"])
-        content = self.svc.get(idea["id"])
-        self.assertEqual(content["status"], "review", content["error"])
+        self.post("/portal/ideas/add", {"topics": "Chủ đề", "material": "Tư liệu"})
+        status, body = self.http("POST", "/api/generate", {})
+        cid = json.loads(body)["id"]
+        self.assertEqual((status, cid), (202, 1))
+        content = self.wait(cid, "review")
+        self.assertIsNone(json.loads(self.http("POST", "/api/generate", {})[1])["id"], "hết ý tưởng")
+        self.assertIn("Tư liệu", self.fake.ai_request["messages"][0]["content"])
         info = video.probe(self.cfg, self.dir / "media" / content["video"])
         self.assertEqual(video.check(info), [])
         self.assertAlmostEqual(float(info["format"]["duration"]), 4.5, delta=0.6)
-        self.assertIn("chờ duyệt", self.fake.messages[-1])
+        self.assertIn(f"/portal/video/{cid}", self.fake.messages[-1])
 
-        status, page = self.http("GET", f"/review/{idea['id']}", auth="user")
-        self.assertEqual(status, 200)
-        self.assertIn(b"&lt;script&gt;", page)
-        self.assertNotIn(b"<script>alert", page)
-        form = urllib.parse.urlencode([("platform", "facebook"), ("platform", "instagram"), ("platform", "tiktok"),
-                                       ("caption_facebook", "FB"), ("caption_instagram", "IG"),
-                                       ("caption_tiktok", "TT"), ("when", "")]).encode()
-        status, body = self.http("POST", f"/review/{idea['id']}/approve", form, auth="user",
-                                 headers={"Origin": self.url})
-        self.assertEqual(status, 303, body)
+        page = self.view(f"/portal/video/{cid}")
+        self.assertIn("&lt;script&gt;", page)
+        self.assertNotIn("<script>alert", page)
+        self.post(f"/portal/video/{cid}/approve", [
+            ("platform", "facebook"), ("platform", "instagram"), ("platform", "tiktok"),
+            ("caption_facebook", "FB"), ("caption_instagram", "IG"), ("caption_tiktok", "TT"), ("when", "")])
         self.tick(3)
         self.assertEqual({p: j["status"] for p, j in self.jobs().items()},
                          {"facebook": "published", "instagram": "published", "tiktok": "inbox"},
                          [j["error"] for j in self.jobs().values()])
-        for key in ("fb_finish", "ig_publish", "tt_upload"):
+        for key in ("ai", "fb_finish", "ig_publish", "tt_upload"):
             self.assertEqual(self.fake.count(key), 1, key)
         self.assertEqual(self.fake.uploaded, (self.dir / "media" / content["video"]).read_bytes())
         self.assertTrue(any("TT" in m and "nhãn nội dung AI" in m for m in self.fake.messages), "AC09")
@@ -420,80 +457,21 @@ class SystemTest(unittest.TestCase):
     # --- bảo mật ---
 
     def test_security(self):
-        self.assertEqual(self.http("GET", "/api/ideas/next", auth=None)[0], 401)
-        self.assertEqual(self.http("GET", "/api/ideas/next", auth="user")[0], 401)
         self.assertEqual(self.http("POST", "/api/tick", {}, auth=None)[0], 401)
-        self.assertEqual(self.http("GET", "/review", auth=None)[0], 401)
-        self.assertEqual(self.http("GET", "/review", auth="api")[0], 401)
-        form = b"topic=x"
-        self.assertEqual(self.http("POST", "/review/idea", form, auth="user")[0], 403)
-        self.assertEqual(self.http("POST", "/review/idea", form, auth="user",
-                                   headers={"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.http("POST", "/api/tick", {}, auth="user")[0], 401)
+        for path in ("/portal", "/portal/settings", "/portal/video/1", "/portal/logs"):
+            self.assertEqual(self.http("GET", path, auth=None)[0], 401, path)
+            self.assertEqual(self.http("GET", path, auth="api")[0], 401, path)
+        for origin in (None, "https://evil.example"):
+            headers = {"Origin": origin} if origin else {}
+            self.assertEqual(self.http("POST", "/portal/ideas/add", b"topics=x", "user", headers)[0], 403)
+            self.assertEqual(self.http("PUT", "/portal/upload/asset?name=a.png", b"x", "user", headers)[0], 403)
+        self.assertEqual(self.http("PUT", "/portal/upload/asset?name=a.png", b"x", None)[0], 401)
+        self.assertEqual(self.svc.db.all("select * from content"), [])
         for path in ("/media/../autopost.db", "/media/%2e%2e%2fautopost.db", "/media/..%5cautopost.db"):
             self.assertEqual(self.http("GET", path, auth=None)[0], 404, path)
         self.assertEqual(self.http("POST", "/api/ideas", b"not json")[0], 400)
         self.assertEqual(self.http("POST", "/api/ideas", [1])[0], 400)
-
-    def test_overview_shows_work_and_health(self):
-        self.assertEqual(self.http("GET", "/review/overview", auth=None)[0], 401)
-        page = self.http("GET", "/review/overview", auth="user")[1].decode()
-        self.assertIn("chưa thấy chạy", page)
-        self.svc.add_idea("<b>x</b>")
-        self.approved(["facebook"], at=now() + 3600)
-        self.svc.import_video("good.mp4", "c")
-        self.tick()
-        status, body = self.http("GET", "/review/overview", auth="user")
-        page = body.decode()
-        self.assertEqual(status, 200)
-        for text in ("đang chạy", "chờ duyệt", "queued", "ý tưởng: <b>1</b>"):
-            self.assertIn(text, page)
-        self.assertNotIn("<b>x</b>", page)
-
-    def test_settings_page_saves_without_leaking_secrets(self):
-        self.assertEqual(self.http("GET", "/setup", auth=None)[0], 401)
-        secret = "EAAsecretTOKEN1234567890"
-
-        def post(fields, origin=self.url):
-            return self.http("POST", "/setup", urllib.parse.urlencode(fields).encode(),
-                             auth="user", headers={"Origin": origin})
-
-        self.assertEqual(post({"FB_PAGE_TOKEN": secret}, "https://evil.example")[0], 403)
-        self.assertEqual(self.cfg.fb_token, "tok")
-        self.assertEqual(post({"FB_PAGE_TOKEN": secret, "FB_DAILY_CAP": "7", "FB_PAGE_ID": ""})[0], 303)
-        self.assertEqual((self.cfg.fb_token, self.cfg.caps["facebook"], self.cfg.fb_page_id), (secret, 7, "page"))
-        page = self.http("GET", "/setup", auth="user")[1].decode()
-        self.assertNotIn(secret, page)
-        self.assertIn("••••7890", page)
-        again = Service(Config({"DATA_DIR": str(self.dir)}))
-        self.assertEqual((again.cfg.fb_token, again.cfg.caps["facebook"]), (secret, 7), "giữ sau khi khởi động lại")
-        post({"clear_FB_PAGE_TOKEN": "on"})
-        self.assertNotIn("facebook", self.cfg.enabled_platforms())
-
-    def test_settings_rejects_bad_values_and_protected_keys(self):
-        def post(fields):
-            return self.http("POST", "/setup", urllib.parse.urlencode(fields).encode(),
-                             auth="user", headers={"Origin": self.url})
-
-        status, body = post({"FB_PAGE_ID": "../me", "IG_USER_ID": "123456"})
-        self.assertEqual(status, 200)
-        self.assertIn("Sai định dạng", body.decode())
-        self.assertEqual(self.cfg.ig_user_id, "ig", "sai một ô thì không lưu gì")
-        self.assertEqual(post({"TIKTOK_DAILY_CAP": "99"})[0], 200)
-        post({"GRAPH_BASE": "https://evil.example", "REVIEW_PASSWORD": "x" * 20, "APP_API_TOKEN": "y" * 20})
-        self.assertEqual((self.cfg.graph, self.cfg.review_password), (self.fake.url, "p" * 12))
-
-    def test_settings_connection_test(self):
-        def test(name):
-            return json.loads(self.http("POST", f"/setup/test/{name}", b"", auth="user",
-                                        headers={"Origin": self.url})[1])
-
-        self.assertTrue(test("telegram")["ok"])
-        self.assertTrue(test("tiktok")["ok"])
-        self.fake.faults["/v1/voices/v"] = 401
-        result = test("tts")
-        self.assertFalse(result["ok"])
-        self.assertIn("401", result["message"])
-        self.assertFalse(test("facebook")["ok"], "phản hồi thiếu dữ liệu")
 
     def test_media_supports_range(self):
         cid = self.svc.import_video("good.mp4", "c")
@@ -507,15 +485,22 @@ class WorkflowFilesTest(unittest.TestCase):
     """Kiểm tra cấu trúc file workflow. Không thay cho việc import thử vào n8n."""
 
     def test_connections_and_routes(self):
-        files = sorted((Path(__file__).parents[1] / "n8n").glob("*.json"))
-        self.assertEqual(len(files), 3)
-        for file in files:
-            flow = json.loads(file.read_text(encoding="utf-8"))
-            names = {n["name"] for n in flow["nodes"]}
-            for source, out in flow["connections"].items():
-                self.assertIn(source, names)
-                self.assertTrue(all(link["node"] in names for link in out["main"][0]))
-            self.assertNotIn("$env", file.read_text(encoding="utf-8"))
+        root = Path(__file__).parents[1]
+        files = sorted((root / "n8n").glob("*.json"))
+        self.assertEqual([f.name for f in files], ["autopost.json"])
+        flow = json.loads(files[0].read_text(encoding="utf-8"))
+        names = {n["name"] for n in flow["nodes"]}
+        self.assertEqual(len(names), len(flow["nodes"]))
+        for source, out in flow["connections"].items():
+            self.assertIn(source, names)
+            self.assertTrue(all(link["node"] in names for link in out["main"][0]))
+        web = (root / "app/autopost/web.py").read_text(encoding="utf-8")
+        setup = (root / "deploy/n8n-setup.sh").read_text(encoding="utf-8")
+        for node in flow["nodes"]:
+            if node["type"].endswith("httpRequest"):
+                self.assertIn('"' + urllib.parse.urlsplit(node["parameters"]["url"]).path + '"', web)
+                self.assertIn(node["credentials"]["httpHeaderAuth"]["id"], setup)
+        self.assertIn(flow["id"], "autopostAll")
 
 
 if __name__ == "__main__":

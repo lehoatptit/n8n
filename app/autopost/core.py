@@ -40,6 +40,12 @@ class Config:
         self.telegram_base = e.get("TELEGRAM_BASE", "https://api.telegram.org").rstrip("/")
         self.telegram_token = e.get("TELEGRAM_BOT_TOKEN", "")
         self.telegram_chat = e.get("TELEGRAM_CHAT_ID", "")
+        self.ai_base = e.get("ANTHROPIC_BASE", "https://api.anthropic.com").rstrip("/")
+        self.ai_key = e.get("ANTHROPIC_API_KEY", "")
+        self.ai_model = e.get("AI_MODEL", "claude-opus-5-6")
+        self.script_style = e.get("SCRIPT_STYLE", "")
+        self.video_seconds = int(e.get("VIDEO_SECONDS", "45"))
+        self.auto_generate = e.get("AUTO_GENERATE", "on")
         self.ffmpeg = e.get("FFMPEG", "ffmpeg")
         self.ffprobe = e.get("FFPROBE", "ffprobe")
 
@@ -86,6 +92,8 @@ create table if not exists job(
   unique(content_id, platform)
 );
 create table if not exists kv(key text primary key, value text not null);
+create table if not exists event(id integer primary key autoincrement, at real not null,
+  level text not null, content_id integer, message text not null);
 """
 
 

@@ -5,9 +5,9 @@
 ```mermaid
 flowchart LR
   U[Chủ tài khoản] -->|HTTPS| C[Caddy]
-  C -->|/review /media| A
-  N[n8n: lịch + gọi AI] -->|API nội bộ, Bearer| A[autopost<br/>Python + FFmpeg]
-  N --> L[Claude API]
+  C -->|/portal /media| A
+  N[n8n: hẹn giờ] -->|API nội bộ, Bearer| A[autopost<br/>Python + FFmpeg]
+  A --> L[Claude API]
   A --> DB[(SQLite)]
   A --> T[ElevenLabs]
   A --> FB[Facebook]
@@ -21,7 +21,7 @@ flowchart LR
 | Quyết định | Chọn | Phương án khác | Lý do | Đánh đổi |
 |---|---|---|---|---|
 | Logic đăng bài | Dịch vụ Python | Toàn bộ bằng node n8n | Chống đăng trùng và xử lý lỗi cần kiểm thử tự động được | Sửa logic phải sửa code |
-| Vai trò n8n | Lịch và gọi AI | Bỏ n8n, dùng cron | Yêu cầu dùng n8n; prompt sửa được trên giao diện | Thêm một dịch vụ |
+| Vai trò n8n | Chỉ hẹn giờ; ứng dụng gọi AI | Gọi AI trong n8n | Khóa, mô hình, phong cách sửa trên portal và kiểm thử được | Thêm một dịch vụ |
 | Database | SQLite | PostgreSQL | Một người dùng, vài video/ngày, một tiến trình ghi; sao lưu là chép file | Không chạy được nhiều bản ứng dụng |
 | Hàng đợi | Khóa theo hàng trong DB | Redis queue mode | Tải rất nhỏ | Dựng video tuần tự |
 | TikTok | Hộp nháp | Direct Post, dịch vụ trung gian | Công cụ dùng riêng không qua được audit | Còn một bước bấm tay |
@@ -35,7 +35,7 @@ PostgreSQL là lựa chọn đúng khi có nhiều người dùng hoặc nhiều
 
 | Khâu | Mô hình | Ghi chú |
 |---|---|---|
-| Kịch bản, caption, gắn cờ dữ kiện | `claude-opus-5-6` | Đổi trong node "Tạo yêu cầu" của W1. `claude-sonnet-5-6` rẻ bằng một nửa |
+| Kịch bản, caption, gắn cờ dữ kiện | `claude-opus-5-6` | Đổi trên trang Cấu hình. `claude-sonnet-5-6` rẻ bằng một nửa |
 | Giọng đọc | ElevenLabs `eleven_flash_v2_5` | Nghe thử tiếng Việt trước, đổi bằng `TTS_MODEL` và `TTS_VOICE_ID` |
 
 ## 4. Chống đăng trùng
@@ -57,8 +57,8 @@ PostgreSQL là lựa chọn đúng khi có nhiều người dùng hoặc nhiều
 
 ## 6. Bảo mật
 
-- Chỉ `/review`, `/setup`, `/media`, `/health` lộ ra internet. `/api` và giao diện n8n chỉ truy cập nội bộ.
-- `/review` dùng mật khẩu và kiểm tra `Origin`. `/api` dùng Bearer token.
+- Chỉ `/portal`, `/media`, `/health` lộ ra internet. `/api` và giao diện n8n chỉ truy cập nội bộ.
+- `/portal` dùng mật khẩu và kiểm tra `Origin`. `/api` dùng Bearer token.
 - Bí mật nằm trong `.env` (không đưa lên git). Token TikTok đã làm mới lưu trong SQLite, **không mã hóa**: bảo vệ thư mục dữ liệu và bản sao lưu.
-- Trang `/setup` ghi vào `DATA_DIR/settings.json` (quyền 600, **không mã hóa**), không hiển thị lại khóa bí mật, không cho đổi mật khẩu hay địa chỉ API. Ai có mật khẩu trang duyệt thì thay được token.
+- Trang `/portal/settings` ghi vào `DATA_DIR/settings.json` (quyền 600, **không mã hóa**), không hiển thị lại khóa bí mật, không cho đổi mật khẩu hay địa chỉ API. Ai có mật khẩu trang duyệt thì thay được token.
 - File trong `/media` công khai cho ai biết tên ngẫu nhiên, vì Instagram cần tải về.
