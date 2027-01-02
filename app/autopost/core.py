@@ -40,6 +40,7 @@ class Config:
         self.muse_key = e.get("MUSE_API_KEY", "")
         self.muse_max = int(e.get("MUSE_MAX_PER_DAY", "3"))
         self.fal_base = e.get("FAL_BASE", "https://queue.fal.run").rstrip("/")
+        self.fal_api = e.get("FAL_API_BASE", "https://api.fal.ai").rstrip("/")  # chỉ để kiểm tra khóa
         self.fal_key = e.get("FAL_KEY", "")
         self.graph = e.get("GRAPH_BASE", "https://graph.facebook.com").rstrip("/")
         self.graph_version = e.get("GRAPH_API_VERSION", "v27.0")
@@ -115,6 +116,9 @@ create table if not exists muse(id integer primary key autoincrement, content_id
 create table if not exists trial(id integer primary key autoincrement, kind text not null, voice_id integer,
   text text not null, prompt text, clip text, file text, seconds real not null, status text not null, job text,
   error text, created_at real not null);
+create table if not exists take(id integer primary key autoincrement, content_id integer, kind text not null, owner_id integer,
+  text text, voice text, sound_id integer, clip text, file text, seconds real, cost real, status text not null, job text,
+  error text, created_at real not null);
 create table if not exists kv(key text primary key, value text not null);
 create table if not exists session(id text primary key, expires real not null);
 create table if not exists event(id integer primary key autoincrement, at real not null,
@@ -132,7 +136,7 @@ create table if not exists account(
 );
 """
 # Cột thêm vào bảng đã có ở bản trước. Phiên cũ thuộc về admin (tài khoản số 1).
-COLUMNS = [("content", "owner_id", "integer"), ("event", "actor", "text not null default ''"),
+COLUMNS = [("content", "owner_id", "integer"), ("content", "title", "text"), ("event", "actor", "text not null default ''"),
            ("session", "user_id", "integer not null default 1")]
 ROOT_ID = 1
 

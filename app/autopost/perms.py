@@ -26,20 +26,22 @@ ADMIN_ONLY = "users.manage"  # đường dẫn chưa khai báo thì chỉ quản
 
 # Trang xem: cần một trong các quyền; rỗng = ai đăng nhập cũng xem được (dữ liệu vẫn lọc theo chủ).
 PAGE_PERMS = {"": (), "videos": (), "schedule": (), "account": (),
-              "ideas": ("content.create", "content.produce"), "muse": ("muse.create",),
+              "ideas": ("content.create", "content.produce"), "muse": ("muse.create",), "muse/voices": ("muse.create",),
               "assets": ("assets.upload", "assets.delete"), "voices": ("settings.manage",),
               "settings": ("settings.manage",), "lipsync": ("settings.manage",),
               "logs": ("logs.view",),
               "review": ("content.approve",), "users": ("users.manage",), "permissions": ("users.manage",)}
 VIDEO_PERMS = {"update": "content.create", "write": "content.produce", "script": "content.produce",
-               "retry": "content.produce", "delete": "content.delete",
+               "retry": "content.produce", "delete": "content.delete", "rename": "content.create",
+               "lipsync": "muse.create", "version": "muse.create",
                **dict.fromkeys(("approve", "reject", "restore", "back", "platforms"), "content.approve")}
-OWN_ONLY = ("content.create", "content.produce", "content.delete")
+OWN_ONLY = ("content.create", "content.produce", "content.delete", "muse.create")
 POST_PERMS = {"/portal/ideas/add": "content.create", "/portal/ideas/write-all": "content.produce",
               "/portal/jobs/retry": "schedule.manage", "/portal/settings/auto": "settings.manage",
               "/portal/upload/video": "content.create",
               "/portal/upload/asset": "assets.upload", "/portal/assets/delete": "assets.delete",
-              "/portal/muse/create": "muse.create", "/portal/muse/caption": "muse.create", "/portal/settings": "settings.manage",
+              "/portal/muse/create": "muse.create", "/portal/muse/caption": "muse.create",
+              "/portal/muse/voice": "muse.create", "/portal/muse/choose": "muse.create", "/portal/settings": "settings.manage",
               "/portal/voices/choose": "settings.manage",
               **dict.fromkeys(("/portal/lipsync/voice", "/portal/lipsync/muse", "/portal/lipsync/latentsync",
                                "/portal/lipsync/delete", "/portal/lipsync/choose"), "settings.manage"),

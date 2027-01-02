@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
-from autopost import video  # noqa: E402
+from autopost import video, voices  # noqa: E402
 from autopost.core import Config, now  # noqa: E402
 from autopost.service import Rejected, Service, parse_llm  # noqa: E402
 from autopost.web import make_handler  # noqa: E402
@@ -46,7 +46,7 @@ class Fake:
         self.fb_published = self.fb_uploaded = False
         self.uploaded = b""
         self.muse_state, self.muse_video, self.muse_request, self.muse_redirect = "completed", b"", None, False
-        self.leaked = None
+        self.leaked, self.plan, self.fal_auth = None, "creator", None
         self.yt_bytes, self.yt_posts, self.yt_meta, self.yt_status = b"", 0, None, {}
         self.yt_fault = None  # 'half' | 'lost' | 'gone'
         fake = self
@@ -149,6 +149,11 @@ class Fake:
                  "verified_languages": [{"language": "vi", "model_id": "eleven_flash_v2_5",
                                          "preview_url": "https://cdn.example/vi.mp3"}]},
                 {"voice_id": "lib2", "public_owner_id": "own2", "name": "Xấu", "preview_url": "javascript:alert(1)"}]}
+        elif path == "/v1/user/subscription":
+            key, data = "plan", {"tier": self.plan, "status": "free" if self.plan == "free" else "active"}
+        elif path == "/v1/models/pricing":
+            self.fal_auth = h.headers.get("Authorization")
+            key, data = "fal_check", {"prices": []}
         elif path == "/v2/voices":
             key, data = "voice_mine", {"has_more": False, "voices": [
                 {"voice_id": "mine1", "name": "Giọng tôi", "labels": {"gender": "male"},
@@ -241,9 +246,11 @@ class Base(unittest.TestCase):
                "TELEGRAM_BASE": self.fake.url, "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1",
                "FB_PAGE_ID": "page", "FB_PAGE_TOKEN": "tok", "IG_USER_ID": "ig", "TIKTOK_CLIENT_KEY": "k",
                "TIKTOK_CLIENT_SECRET": "s", "TIKTOK_REFRESH_TOKEN": "r1", "TTS_VOICE_ID": "v", "ELEVENLABS_API_KEY": "k",
-               "ANTHROPIC_BASE": self.fake.url, "MUSE_BASE": self.fake.url, "YOUTUBE_BASE": self.fake.url,
+               "ANTHROPIC_BASE": self.fake.url, "MUSE_BASE": self.fake.url, "FAL_BASE": self.fake.url, "FAL_API_BASE": self.fake.url, "YOUTUBE_BASE": self.fake.url,
                "GOOGLE_TOKEN_URL": self.fake.url + "/google/token", "MUSE_API_KEY": "muse-test-key", "ANTHROPIC_API_KEY": "sk-test-key",
                "FFMPEG": FFMPEG, "FFPROBE": FFPROBE}
+        voices._plan.clear()
+        voices.PAID.clear()
         self.cfg = Config(env)
         self.svc = Service(self.cfg)
         self.app, self.url = serve(make_handler(self.svc))

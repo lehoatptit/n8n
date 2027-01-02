@@ -3,8 +3,10 @@ import json
 import re
 from urllib.parse import urlencode
 
-from .core import ApiError, request
+from .core import ApiError, now, request
 
+PAID = set()    # giọng thư viện đã thấy là gói miễn phí không dùng được
+_plan = {}      # khóa -> (giờ hỏi, gói)
 ID = re.compile(r"[A-Za-z0-9]{1,80}")
 PAGE_SIZE = 24
 # ElevenLabs không có bộ lọc vùng miền cố định: suy ra từ nhãn giọng và mô tả.
@@ -64,6 +66,7 @@ def library(cfg, page=0, gender="", search="", region=""):
         query["search"] = search[:60]
     data = _get(cfg, "/v1/shared-voices?" + urlencode(query))
     cards = [_card(cfg, v, str(v.get("public_owner_id", ""))) for v in data.get("voices", [])]
+    PAID.update(c["id"] for c in cards if c["free"] is False)
     return [c for c in cards if region in ("", c["region"])], bool(data.get("has_more"))
 
 
@@ -71,6 +74,21 @@ def mine(cfg):
     """Giọng đã có trong tài khoản."""
     data = _get(cfg, "/v2/voices?page_size=100")
     return [_card(cfg, v) for v in data.get("voices", [])], False
+
+
+def plan(cfg):
+    """'free', 'paid', hoặc '' khi không hỏi được (khóa có thể không có quyền đọc gói). Nhớ 10 phút."""
+    at, found = _plan.get(cfg.tts_key, (0, ""))
+    if now() - at > 600:
+        try:
+            data = _get(cfg, "/v1/user/subscription")
+            tier, state = str(data.get("tier") or ""), str(data.get("status") or "")
+            found = "free" if tier == "free" or state.startswith("free") else "paid" if tier and state in ("active", "trialing") else ""
+        except (ApiError, AttributeError):
+            found = ""
+        _plan.clear()
+        _plan[cfg.tts_key] = (now(), found)
+    return found
 
 
 def add(cfg, owner, voice_id, name):

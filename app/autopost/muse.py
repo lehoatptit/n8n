@@ -10,6 +10,12 @@ COPY_AUDIO = "No music.\nCopy the audio from @Audio1 exactly without any changes
 MIN_SECONDS, MAX_SECONDS = 4, 30
 
 
+
+def speaking(prompt, line):
+    """Mô tả cảnh kèm yêu cầu nói đúng file giọng gửi theo."""
+    return f'{prompt}\nThe character says in Vietnamese: "{line}"\n{COPY_AUDIO}'
+
+
 def _auth(cfg):
     return {"Authorization": f"Bearer {cfg.muse_key}"}
 
