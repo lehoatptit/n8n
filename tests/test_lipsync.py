@@ -14,7 +14,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 
 import thu_khop_mieng as tool  # noqa: E402
 from test_system import serve  # noqa: E402
-from autopost import lipsync  # noqa: E402
+from autopost import lipsync, muse  # noqa: E402
 from autopost.core import ApiError, Config  # noqa: E402
 
 KEY = "fal-secret-key-123"
@@ -28,7 +28,7 @@ class FakeFal:
         self.states = ["IN_QUEUE", "IN_PROGRESS", "COMPLETED"]
         self.error = None
         self.result = None  # None: trả link video bình thường
-        self.status_url = None
+        self.status_url, self.video = None, b"VIDEO"
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -56,7 +56,7 @@ class FakeFal:
                     data = {"status": fake.states.pop(0) if len(fake.states) > 1 else fake.states[0]}
                     if fake.error and data["status"] == "COMPLETED":
                         data["error"] = fake.error
-                payload = b"VIDEO" if step in ("file", "muse_file") else json.dumps(data).encode()
+                payload = fake.video if step in ("file", "muse_file") else json.dumps(data).encode()
                 self.send_response(fault or 200)
                 if fault == 302:
                     self.send_header("Location", fake.other + "/stolen")
@@ -170,7 +170,7 @@ class LipsyncCase(unittest.TestCase):
         body = self.fal.bodies[0]
         self.assertEqual(target.read_bytes(), b"VIDEO")
         self.assertEqual(body["reference_audios"], [{"audio_url": "data:audio/mpeg;base64," + base64.b64encode(b"MP3").decode()}])
-        self.assertTrue(body["prompt"].startswith("Cô gái nói") and body["prompt"].endswith(tool.COPY_AUDIO))
+        self.assertTrue(body["prompt"].startswith("Cô gái nói") and body["prompt"].endswith(muse.COPY_AUDIO))
         self.assertEqual(body["duration"], 5)
 
     def test_tool_sends_nothing_when_refused_or_invalid(self):

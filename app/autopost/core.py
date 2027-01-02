@@ -112,6 +112,9 @@ create table if not exists job(
 );
 create table if not exists muse(id integer primary key autoincrement, content_id integer not null,
   sent_at real not null, watch_at real not null default 0, video_id text, dead integer not null default 0);
+create table if not exists trial(id integer primary key autoincrement, kind text not null, voice_id integer,
+  text text not null, prompt text, clip text, file text, seconds real not null, status text not null, job text,
+  error text, created_at real not null);
 create table if not exists kv(key text primary key, value text not null);
 create table if not exists session(id text primary key, expires real not null);
 create table if not exists event(id integer primary key autoincrement, at real not null,
@@ -175,6 +178,10 @@ class DB:
     def update(self, table, row_id, **fields):
         cols = ",".join(f"{k}=?" for k in fields)
         return self.run(f"update {table} set {cols} where id=?", *fields.values(), row_id)
+
+
+class Rejected(Exception):
+    """Yêu cầu vi phạm quy tắc nghiệp vụ."""
 
 
 class ApiError(Exception):

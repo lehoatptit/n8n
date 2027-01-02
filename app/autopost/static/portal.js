@@ -82,6 +82,23 @@ $$('[data-prompt]').forEach(b => b.onclick = () => {
   const form = $('form[action="/portal/muse/create"]');
   form.prompt.value = b.dataset.prompt; form.caption.value = b.dataset.caption; form.prompt.focus(); form.scrollIntoView(); dirty = true;
 });
+$$('[data-suggest]').forEach(b => {
+  const form = b.closest('form'), back = $('[data-restore]', form), label = b.innerHTML;
+  let old = '';
+  b.onclick = async () => {
+    const prompt = form.prompt.value.trim();
+    if (!prompt) { toast('error', 'Nhập Mô tả cảnh quay trước'); form.prompt.focus(); return; }
+    b.disabled = true; b.textContent = 'Đang viết…';
+    try {
+      const r = await fetch('/portal/muse/caption', {method: 'POST', body: new URLSearchParams({prompt})}), d = await r.json();
+      if (r.ok) {
+        old = form.caption.value; form.caption.value = d.caption; dirty = true; back.hidden = !old.trim();
+      } else toast('error', d.error);
+    } catch { toast('error', 'Không gọi được máy chủ'); }
+    b.innerHTML = label; b.disabled = false;
+  };
+  back.onclick = () => { form.caption.value = old; back.hidden = true; };
+});
 $$('[data-auto] input').forEach(i => i.addEventListener('change', () => i.form.requestSubmit()));
 $$('[data-submit]').forEach(i => i.addEventListener('change', () => i.form.requestSubmit()));
 
@@ -300,6 +317,6 @@ if (reel) {
 
 // --- tự cập nhật khi có việc đang chạy ---
 if (document.body.dataset.refresh) setInterval(() => {
-  const playing = $$('video').some(v => !v.paused) || !audio.paused;
+  const playing = $$('video,audio').some(v => !v.paused) || !audio.paused;
   if (!dirty && !playing && !leaving && !document.hidden && !$('dialog[open]') && !$('details.menu[open]') && !document.activeElement?.matches('input,textarea,select')) location.reload();
 }, 5000);

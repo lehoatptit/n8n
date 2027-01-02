@@ -107,6 +107,8 @@ dialog{width:min(480px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overfl
 /* MUSE */
 .pay strong{font-size:22px}.side-view .player{margin-bottom:10px}.side-view>div>p{margin-bottom:12px}
 
+.trials{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:16px;align-items:start}.trials .card{margin:0}.trials .caption{margin:10px 0 4px;color:var(--muted);font-size:13px}audio{display:block;width:100%;margin-bottom:10px}
+
 /* Cấu hình */
 .setup{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px;align-items:start}.sections a{display:block;padding:10px 14px;margin-bottom:4px;border:1px solid transparent;border-radius:var(--r);color:var(--ink)}.sections b{display:block}.sections a:hover{background:#ece8f5}.sections a.here{background:#fff;border-color:var(--line)}
 .setup>form{display:flex;flex-direction:column;min-height:640px;padding:0;margin:0;position:relative}.setup section{padding:28px 30px;display:none}.setup section.here{display:block}.setup section>header{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:8px}.setup section>header h2{font-size:19px}.setup section>header p{color:var(--muted)}

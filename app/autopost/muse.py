@@ -5,6 +5,8 @@ from .core import ApiError, request, save_video
 
 MODEL = "muse-video-2.0"
 PRICE_PER_SECOND = 0.08
+# Câu mẫu của Meta để giữ nguyên file giọng và khớp miệng theo nó.
+COPY_AUDIO = "No music.\nCopy the audio from @Audio1 exactly without any changes."
 MIN_SECONDS, MAX_SECONDS = 4, 30
 
 

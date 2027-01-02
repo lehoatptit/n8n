@@ -5,6 +5,8 @@
 Video MUSE → nhập mô tả, độ dài, caption → xác nhận phí → n8n lấy video về → **Chờ duyệt** → chọn nền tảng
 (Facebook, Instagram, TikTok, YouTube) và giờ → đăng theo lịch.
 
+Nút **AI gợi ý caption** nhờ Claude viết caption từ Mô tả cảnh quay, tối đa 50 lần trong 24 giờ. Caption chỉ điền vào ô để bạn sửa, không tự đăng. Cần khóa Claude trong Cấu hình.
+
 | Mã | Quy tắc |
 |---|---|
 | BR28 | Mỗi lệnh MUSE phải xác nhận; có trần số video trong 24 giờ |
@@ -37,8 +39,11 @@ Video dọc tối đa 3 phút được YouTube xếp vào Shorts.
 
 ## Thử khớp miệng tiếng Việt
 
-Nhánh "nhân vật nói, khớp miệng" chưa có trong ứng dụng. Trước khi làm, thử chất lượng bằng `tools/thu_khop_mieng.py`
-(chỉ cần Python 3, không cần cài thêm gì). Nên dùng **cùng một file giọng dưới 29 giây** cho cả hai cách.
+Nhánh "nhân vật nói, khớp miệng" chưa có trong ứng dụng. Trước khi làm, thử chất lượng ở trang
+**Thử khớp miệng** (chỉ quản trị viên thấy, sau khi nhập `FAL_KEY` trong Cấu hình → Khớp miệng): tạo một giọng đọc, chạy hai cách,
+xem kết quả cạnh nhau. Tối đa 10 lần thử trong 24 giờ, không tính vào hạn mức video. Kết quả về theo nhịp 1 phút của n8n.
+
+Cũng có thể thử bằng dòng lệnh với `tools/thu_khop_mieng.py` (chỉ cần Python 3, không cần cài thêm gì). Nên dùng **cùng một file giọng dưới 29 giây** cho cả hai cách.
 
 | Cách | Lệnh | Phí mỗi lần |
 |---|---|---|
@@ -46,7 +51,7 @@ Nhánh "nhân vật nói, khớp miệng" chưa có trong ứng dụng. Trước
 | MUSE quay clip mới theo giọng | `python3 tools/thu_khop_mieng.py muse --tieng giong.mp3 --giay 10 --mota "..."` | 0,08 USD mỗi giây |
 
 - Clip: link `/media/...mp4` của một video MUSE đang có, mặt rõ, gần chính diện, dài hơn file giọng.
-- Giọng: link công khai hoặc file trên máy. Ứng dụng chưa phát MP3 qua `/media`. File trên máy được nhúng vào lệnh;
+- Giọng: link công khai hoặc file trên máy. File trên máy được nhúng vào lệnh;
   tài liệu fal.ai không khuyên cách này với file lớn, nên nếu bị từ chối thì dùng link.
 - `--giay`: số giây của file giọng cộng 0,5, làm tròn lên, từ 4 đến 30.
 - Script hỏi `FAL_KEY` hoặc `MUSE_API_KEY` và hỏi lại phí trước khi gửi. Khóa không được lưu hay in ra.

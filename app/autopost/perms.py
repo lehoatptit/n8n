@@ -28,7 +28,8 @@ ADMIN_ONLY = "users.manage"  # đường dẫn chưa khai báo thì chỉ quản
 PAGE_PERMS = {"": (), "videos": (), "schedule": (), "account": (),
               "ideas": ("content.create", "content.produce"), "muse": ("muse.create",),
               "assets": ("assets.upload", "assets.delete"), "voices": ("settings.manage",),
-              "settings": ("settings.manage",), "logs": ("logs.view",),
+              "settings": ("settings.manage",), "lipsync": ("settings.manage",),
+              "logs": ("logs.view",),
               "review": ("content.approve",), "users": ("users.manage",), "permissions": ("users.manage",)}
 VIDEO_PERMS = {"update": "content.create", "write": "content.produce", "script": "content.produce",
                "retry": "content.produce", "delete": "content.delete",
@@ -38,8 +39,11 @@ POST_PERMS = {"/portal/ideas/add": "content.create", "/portal/ideas/write-all": 
               "/portal/jobs/retry": "schedule.manage", "/portal/settings/auto": "settings.manage",
               "/portal/upload/video": "content.create",
               "/portal/upload/asset": "assets.upload", "/portal/assets/delete": "assets.delete",
-              "/portal/muse/create": "muse.create", "/portal/settings": "settings.manage",
-              "/portal/voices/choose": "settings.manage", "/portal/account/password": None}
+              "/portal/muse/create": "muse.create", "/portal/muse/caption": "muse.create", "/portal/settings": "settings.manage",
+              "/portal/voices/choose": "settings.manage",
+              **dict.fromkeys(("/portal/lipsync/voice", "/portal/lipsync/muse", "/portal/lipsync/latentsync",
+                               "/portal/lipsync/delete"), "settings.manage"),
+              "/portal/account/password": None}
 
 
 class Forbidden(Exception):

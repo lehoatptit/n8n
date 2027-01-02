@@ -27,7 +27,6 @@ from autopost import lipsync, muse  # noqa: E402
 from autopost.core import ApiError, Config  # noqa: E402
 
 TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav"}
-COPY_AUDIO = "No music.\nCopy the audio from @Audio1 exactly without any changes."
 
 
 def audio_source(value):
@@ -131,7 +130,7 @@ def main(argv=None, cfg=None, ask=input, every=10, limit=1800):
         if args.service == "latentsync":
             record["job"] = lipsync.submit(cfg, args.clip, audio)
         else:
-            record["job"] = {"video_id": muse.create(cfg, f"{args.mota.strip()}\n{COPY_AUDIO}", args.giay, audio)}
+            record["job"] = {"video_id": muse.create(cfg, f"{args.mota.strip()}\n{muse.COPY_AUDIO}", args.giay, audio)}
     except ApiError as exc:
         if re.search(r"-> 4\d\d", str(exc)):
             path.unlink()
