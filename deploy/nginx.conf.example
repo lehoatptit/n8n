@@ -1,0 +1,20 @@
+# Chép vào /etc/nginx/conf.d/autopost.conf, đổi server_name.
+# Sau đó chạy certbot --nginx để thêm HTTPS.
+server {
+    listen 80;
+    server_name video.example.com;
+
+    proxy_set_header Host $host;
+
+    location = / { proxy_pass http://127.0.0.1:8010; }
+    location /portal {
+        proxy_pass http://127.0.0.1:8010;
+        client_max_body_size 200m;
+        proxy_request_buffering off;
+    }
+    location /review { proxy_pass http://127.0.0.1:8010; }
+    location /setup { proxy_pass http://127.0.0.1:8010; }
+    location /media/ { proxy_pass http://127.0.0.1:8010; }
+    location = /health { proxy_pass http://127.0.0.1:8010; }
+    location / { return 404; }
+}

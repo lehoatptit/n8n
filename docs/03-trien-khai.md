@@ -53,15 +53,27 @@ Kết quả mong đợi: `{"ok": true}`.
 
 ### Nếu máy chủ đã có nginx giữ cổng 80/443
 
-Tắt dịch vụ caddy, mở ứng dụng ở `127.0.0.1:8010` bằng `docker-compose.override.yml`, rồi thêm vào khối `server` của nginx:
+Thêm dòng này vào `.env`. Nó tắt caddy và mở ứng dụng ở `127.0.0.1:8010`; mọi lệnh `docker compose` sau đó tự áp dụng:
 
-```nginx
-location /portal { proxy_pass http://127.0.0.1:8010; proxy_set_header Host $host; client_max_body_size 200m; proxy_request_buffering off; }
-location /media/ { proxy_pass http://127.0.0.1:8010; proxy_set_header Host $host; }
-location /health { proxy_pass http://127.0.0.1:8010; }
+```
+COMPOSE_FILE=docker-compose.yml:deploy/compose.nginx.yml
 ```
 
-Thiếu `client_max_body_size` thì tải video lên sẽ lỗi 413.
+Nếu đang dùng `docker-compose.override.yml` tự viết cho việc này thì giữ nguyên, không cần dòng trên.
+
+Cấu hình nginx, rồi xin chứng chỉ HTTPS (đổi `TEN-MIEN`):
+
+```bash
+docker compose up -d --build
+sudo cp deploy/nginx.conf.example /etc/nginx/conf.d/autopost.conf
+sudo sed -i 's/video.example.com/TEN-MIEN/' /etc/nginx/conf.d/autopost.conf
+sudo nginx -t && sudo systemctl reload nginx
+sudo apt install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d TEN-MIEN --redirect
+curl https://TEN-MIEN/health
+```
+
+Chép đè file nginx sẽ mất phần HTTPS mà certbot đã thêm; khi đó chạy lại lệnh certbot. Thiếu `client_max_body_size` thì tải video lên sẽ lỗi 413.
 
 ## 4. Cấu hình n8n (một lần)
 
