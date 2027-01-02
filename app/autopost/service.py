@@ -6,18 +6,18 @@ import threading
 import time
 
 from . import ai, muse, settings, video, voices
-from .core import ACTOR, ApiError, Config, DB, notify, now
+from .core import ACTOR, ApiError, Config, DB, Rejected, notify, now
+from .explain import explain
 from .platforms import ADAPTERS
+from .trial import Trial
 
 MAX_CAPTION = 2200
 MAX_TAGS = 30
 MAX_ATTEMPTS = 5
+MAX_SUGGESTIONS = 50  # số lần nhờ AI gợi ý caption trong 24 giờ
+SUGGESTED = "Nhờ AI gợi ý caption"
 MAX_WORKING_SECONDS = 3600
 DAY = 86400
-
-
-class Rejected(Exception):
-    """Yêu cầu vi phạm quy tắc nghiệp vụ."""
 
 
 def caption_errors(text):
@@ -47,12 +47,17 @@ def stage(content, jobs):
     return "cancelled"
 
 
-def parse_llm(response):
-    """Đọc phản hồi Messages API của Claude."""
+def answer(response):
+    """Phần chữ trong phản hồi Messages API của Claude."""
     stop = response.get("stop_reason")
     if stop != "end_turn":
         raise Rejected(f"AI dừng bất thường: {stop}")
-    text = next((b["text"] for b in response.get("content", []) if b.get("type") == "text"), None)
+    return next((b["text"] for b in response.get("content", []) if b.get("type") == "text"), None)
+
+
+def parse_llm(response):
+    """Đọc kịch bản từ phản hồi của Claude."""
+    text = answer(response)
     try:
         script = json.loads(text)
         scenes = script["scenes"]
@@ -74,6 +79,7 @@ class Service:
         self.render_lock = threading.Lock()
         self.tick_lock = threading.Lock()
         self.muse_lock = threading.Lock()
+        self.trial = Trial(self)
         self.wake = threading.Event()  # có bài vừa được lệnh đăng ngay
 
     # --- ý tưởng và kịch bản ---
@@ -273,6 +279,7 @@ class Service:
         # Dừng đúng lúc đang gửi lệnh tính tiền: không biết MUSE đã nhận chưa, không được gửi lại.
         self.db.run("update content set status='failed', error=? where status='muse_sending'",
                     "Dừng giữa chừng khi gửi lệnh MUSE. Kiểm tra dev.meta.ai trước khi tạo lại")
+        self.trial.recover()
 
     def pending_renders(self):
         return [r["id"] for r in self.db.all("select id from content where status='rendering'")]
@@ -319,6 +326,30 @@ class Service:
             c.execute("insert into muse(content_id,sent_at) values(?,?)", (content_id, now()))
         self.log(f"Đặt video MUSE {seconds}s", content_id)
         return content_id
+
+    def suggest_caption(self, prompt):
+        """Nhờ Claude viết caption từ mô tả cảnh quay. Chỉ trả chữ về cho người dùng sửa, không lưu và không đăng."""
+        prompt = prompt.strip()
+        if not prompt or len(prompt) > 4000:
+            raise Rejected("nhập Mô tả cảnh quay trước, tối đa 4000 ký tự")
+        if not self.cfg.ai_key:
+            raise Rejected("chưa nhập khóa Claude trong Cấu hình")
+        with self.db.tx() as c:
+            c.execute("begin immediate")
+            used = c.execute("select count(*) from event where message=? and at>?", (SUGGESTED, now() - DAY)).fetchone()[0]
+            if used >= MAX_SUGGESTIONS:
+                raise Rejected(f"đã gợi ý {MAX_SUGGESTIONS} caption trong 24 giờ")
+            c.execute("insert into event(at,level,message,actor) values(?,'info',?,?)", (now(), SUGGESTED, ACTOR.get()))
+        try:
+            caption = json.loads(answer(ai.write_caption(self.cfg, prompt)))["caption"].strip()
+        except ApiError as exc:
+            self.log(f"AI gợi ý caption lỗi: {exc}", level="error")
+            raise Rejected(explain(str(exc)).text) from None
+        except (TypeError, KeyError, ValueError, AttributeError):
+            raise Rejected("AI trả lời sai định dạng, hãy bấm lại") from None
+        if error := caption_errors(caption):
+            raise Rejected(f"gợi ý của AI không dùng được ({error}), hãy bấm lại")
+        return caption
 
     def muse_quota(self, c):
         if not self.cfg.muse_key:
@@ -372,7 +403,9 @@ class Service:
             for row in self.db.all("select id from content where status='muse_wait' order by id"):
                 self.muse_submit(row["id"])
             running = [r["id"] for r in self.db.all("select id from content where status='muse_running' order by id")]
-            return {"jobs": [{"id": i, "status": self.muse_check(i)} for i in running]}
+            jobs = [{"id": i, "status": self.muse_check(i)} for i in running]
+            self.trial.tick()
+            return {"jobs": jobs}
         finally:
             self.muse_lock.release()
 

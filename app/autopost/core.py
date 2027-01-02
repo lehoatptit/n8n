@@ -39,6 +39,8 @@ class Config:
         self.muse_base = e.get("MUSE_BASE", "https://api.meta.ai").rstrip("/")
         self.muse_key = e.get("MUSE_API_KEY", "")
         self.muse_max = int(e.get("MUSE_MAX_PER_DAY", "3"))
+        self.fal_base = e.get("FAL_BASE", "https://queue.fal.run").rstrip("/")
+        self.fal_key = e.get("FAL_KEY", "")
         self.graph = e.get("GRAPH_BASE", "https://graph.facebook.com").rstrip("/")
         self.graph_version = e.get("GRAPH_API_VERSION", "v27.0")
         self.fb_page_id = e.get("FB_PAGE_ID", "")
@@ -110,6 +112,9 @@ create table if not exists job(
 );
 create table if not exists muse(id integer primary key autoincrement, content_id integer not null,
   sent_at real not null, watch_at real not null default 0, video_id text, dead integer not null default 0);
+create table if not exists trial(id integer primary key autoincrement, kind text not null, voice_id integer,
+  text text not null, prompt text, clip text, file text, seconds real not null, status text not null, job text,
+  error text, created_at real not null);
 create table if not exists kv(key text primary key, value text not null);
 create table if not exists session(id text primary key, expires real not null);
 create table if not exists event(id integer primary key autoincrement, at real not null,
@@ -175,6 +180,10 @@ class DB:
         return self.run(f"update {table} set {cols} where id=?", *fields.values(), row_id)
 
 
+class Rejected(Exception):
+    """Yêu cầu vi phạm quy tắc nghiệp vụ."""
+
+
 class ApiError(Exception):
     """transient=True: thử lại được. False: nền tảng từ chối."""
 
@@ -183,7 +192,13 @@ class ApiError(Exception):
         self.transient = transient
 
 
-def request(method, url, *, headers=None, json_body=None, form=None, data=None, timeout=60, raw=False):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def request(method, url, *, headers=None, json_body=None, form=None, data=None, timeout=60, raw=False, redirect=True):
+    """redirect=False: coi chuyển hướng là lỗi, để khóa trong headers không đi sang máy chủ khác."""
     headers = dict(headers or {})
     if json_body is not None:
         data = json.dumps(json_body).encode()
@@ -194,8 +209,9 @@ def request(method, url, *, headers=None, json_body=None, form=None, data=None, 
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     # Không đưa URL vào thông báo lỗi: URL có thể chứa token.
     where = f"{method} {urllib.parse.urlsplit(url).netloc}"
+    send = urllib.request.urlopen if redirect else urllib.request.build_opener(NoRedirect).open
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with send(req, timeout=timeout) as resp:
             body = resp.read()
     except urllib.error.HTTPError as exc:
         detail = exc.read()[:500].decode("utf-8", "replace")
@@ -210,6 +226,22 @@ def request(method, url, *, headers=None, json_body=None, form=None, data=None, 
         return json.loads(body or b"{}")
     except ValueError:
         raise ApiError(f"{where} -> phản hồi không phải JSON", True) from None
+
+
+def save_video(req, target, where):
+    """Tải file lớn xuống đĩa. where: tên bước, hiện trong thông báo lỗi."""
+    try:
+        with urllib.request.urlopen(req, timeout=300) as res, open(target, "wb") as out:
+            while chunk := res.read(1 << 20):
+                out.write(chunk)
+                if out.tell() > 300_000_000:
+                    raise ApiError(f"{where}: file lớn bất thường", False)
+    except urllib.error.HTTPError as exc:
+        raise ApiError(f"{where} -> {exc.code}", exc.code == 429 or exc.code >= 500) from None
+    except ApiError:
+        raise
+    except Exception as exc:
+        raise ApiError(f"{where} -> {type(exc).__name__}", True) from None
 
 
 def notify(cfg, text):

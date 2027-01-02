@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
-from . import muse, perms, settings, video, voices
+from . import muse, perms, settings, trial, video, voices
 from .core import ROOT_ID, ApiError, now
 from .explain import explain
 from .service import Rejected, job_state, stage
@@ -30,7 +30,7 @@ PROGRESS = {"scripting": 30, "rendering": 65, "rendering_import": 50, "muse_wait
 NAV = [("", [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("muse", "Video MUSE", "spark"),
              ("videos", "Video", "film"), ("schedule", "Lịch đăng", "calendar")]),
        ("Tư liệu", [("assets", "Ảnh nền", "image"), ("voices", "Giọng đọc", "mic")]),
-       ("Quản trị", [("settings", "Cấu hình", "gear"), ("logs", "Nhật ký", "list"), ("users", "Thành viên", "users")])]
+       ("Quản trị", [("settings", "Cấu hình", "gear"), ("lipsync", "Thử khớp miệng", "mic"), ("logs", "Nhật ký", "list"), ("users", "Thành viên", "users")])]
 TABBAR = [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("videos", "Video", "film"), ("schedule", "Lịch đăng", "calendar")]
 PLATFORMS = ("facebook", "instagram", "tiktok", "youtube")
 NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
@@ -40,7 +40,8 @@ DAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
 LONG_DAYS = ["Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy", "Chủ nhật"]
 SECTIONS = {  # thứ tự và lời giới thiệu các mục trong Cấu hình
     "ai": "Claude viết lời đọc và caption từ ý tưởng của bạn.", "tts": "ElevenLabs đọc kịch bản thành tiếng.",
-    "muse": "Meta MUSE quay video từ mô tả, tính phí theo giây.", "facebook": "Đăng Reels lên Facebook Page.",
+    "muse": "Meta MUSE quay video từ mô tả, tính phí theo giây.", "fal": "LatentSync trên fal.ai sửa miệng nhân vật theo giọng đọc.",
+    "facebook": "Đăng Reels lên Facebook Page.",
     "instagram": "Đăng Reels lên tài khoản Instagram gắn với Page.", "tiktok": "Gửi video vào hộp nháp TikTok.",
     "youtube": "Đăng YouTube Shorts.", "telegram": "Nhận tin khi có video chờ duyệt hoặc bài lỗi.",
     "limits": "Giới hạn số bài và kịch bản trong 24 giờ."}
@@ -782,6 +783,11 @@ class Portal:
                      ("Nhân vật", "một phụ nữ lớn tuổi mặc áo bà ba"), ("Lời thoại", 'nhân vật nói: "..."')]
             chips = "".join(f'<button type="button" class="pill" data-add="{esc(text)}">{name}</button>' for name, text in hints)
             cost = usd(10 * muse.PRICE_PER_SECOND)
+            suggest = ('<div class="row quick"><button type="button" class="btn" data-suggest>'
+                       f'{icon("spark")}AI gợi ý caption</button><button type="button" class="btn" data-restore hidden>Lấy lại caption cũ</button></div>')
+            if not cfg.ai_key:
+                suggest = ('<div class="row quick"><small><a href="/portal/settings#ai">Nhập khóa Claude</a> để AI gợi ý caption</small></div>'
+                           if admin else "")
             form = (f'<form method="post" action="/portal/muse/create" data-confirm="Gửi cho MUSE? Phí khoảng {cost} USD.">'
                     '<label>Mô tả cảnh quay<small class="side">Đặt lời thoại trong ngoặc kép</small><textarea name="prompt" rows="5" maxlength="4000" required '
                     'placeholder="Bà ngoại nấu canh chua trong bếp quê, nắng chiều, máy quay đẩy chậm"></textarea></label>'
@@ -790,7 +796,7 @@ class Portal:
                     f'max="{muse.MAX_SECONDS}" data-price="{muse.PRICE_PER_SECOND}"></label>'
                     '<label>Caption đăng bài<small class="side">Dòng đầu là tiêu đề YouTube</small><textarea name="caption" rows="6" '
                     'maxlength="2200" required></textarea></label>'
-                    f'<div class="note">{icon("sound")}<p>Meta chưa công bố hỗ trợ tiếng Việt. Nghe kỹ lời thoại trước khi duyệt. '
+                    f'{suggest}<div class="note">{icon("sound")}<p>Meta chưa công bố hỗ trợ tiếng Việt. Nghe kỹ lời thoại trước khi duyệt. '
                     'Người nổi tiếng và nhân vật của hãng phim sẽ bị chặn.</p></div>'
                     f'<div class="row pay"><div class="grow"><strong><span class="cost">{cost}</span> USD</strong>'
                     f'<small>Phí ước tính. 24 giờ này còn {left} trên {cfg.muse_max} lượt</small></div>'
@@ -812,6 +818,71 @@ class Portal:
         listing = card("Video đã đặt", f'<ul class="lines">{rows}</ul>', aside=f'<small>{used}/{cfg.muse_max} trong 24 giờ</small>') if rows else ""
         body = f'{warn}<div class="cols side-view"><div><section class="card roomy">{form}</section>{listing}</div><div>{preview}</div></div>'
         return "Video MUSE", body, any(state in MAKING for _, _, state in items)
+
+    # --- Thử khớp miệng ---
+
+    def lipsync_page(self):
+        self.heading, self.sub = "Thử khớp miệng", "So hai cách trên cùng một giọng đọc, chọn cách khớp tiếng Việt tốt hơn"
+        rows = self.service.trial.rows()
+        voice = next((r for r in rows if r["kind"] == "voice"), None)
+        runs = [r for r in rows if r["kind"] != "voice"]
+        busy = {r["kind"] for r in runs if r["status"] in ("sending", "running")}
+        text = voice["text"] if voice else ("Xin chào các bạn. Hôm nay mình chia sẻ ba mẹo nhỏ giúp tiết kiệm điện trong mùa hè, "
+                                            "nhớ xem đến cuối nhé.")
+        left = card("1. Tạo giọng đọc", '<form method="post" action="/portal/lipsync/voice"><label>Câu đọc thử'
+                    f'<small class="side">Giọng trong Cấu hình</small><textarea name="text" rows="3" maxlength="{trial.MAX_TEXT}" required>{esc(text)}'
+                    f'</textarea></label><button class="btn{"" if voice else " primary"}">{icon("mic")}{"Tạo giọng khác" if voice else "Tạo giọng đọc"}</button></form>')
+        if voice:
+            left += card("Giọng đang dùng", f'<audio controls preload="metadata" src="/media/{esc(voice["file"])}"></audio>'
+                         f'<p class="caption">{esc(voice["text"])}</p>', aside=f'<small>{voice["seconds"]:.1f} giây</small>'.replace(".", ","))
+            right = (card("2. MUSE tự khớp", self.trial_muse(voice, runs, busy))
+                     + card("3. LatentSync sửa clip có sẵn", self.trial_latentsync(voice, busy)))
+        else:
+            right = empty("Tạo giọng đọc trước, rồi chạy hai cách thử.")
+        last = self.db.one("select value from kv where key='last_muse_tick'")
+        warn = (f'<section class="note">{icon("alert")}<p>n8n chưa gọi bước lấy video MUSE trong 10 phút qua. Mở n8n và bật Publish, '
+                'nếu không kết quả sẽ không về.</p></section>' if busy and (not last or now() - float(last["value"]) > 600) else "")
+        results = (f'<header class="bare-head"><h2>Kết quả</h2></header><div class="trials">{"".join(map(self.trial_result, runs))}</div>'
+                   if runs else "")
+        return "Thử khớp miệng", f'{warn}<div class="cols even"><div>{left}</div><div>{right}</div></div>{results}', bool(busy)
+
+    def trial_form(self, kind, voice, busy, fields, label):
+        cost, running = usd(trial.price(kind, voice)), kind in busy
+        return (f'<form method="post" action="/portal/lipsync/{kind}" data-confirm="Gửi lệnh {trial.NAMES[kind]}? Phí khoảng {cost} USD.">'
+                f'<input type="hidden" name="voice" value="{voice["id"]}">{fields}<div class="row pay"><div class="grow"><strong>{cost} USD</strong>'
+                f'<small>Phí ước tính</small></div><button class="btn primary"{" disabled" if running else ""}>{"Đang chạy" if running else label}</button></div></form>')
+
+    def trial_muse(self, voice, runs, busy):
+        if not self.cfg.muse_key:
+            return empty("Chưa có khóa MUSE.", "/portal/settings#muse", "Mở Cấu hình")
+        described = next((r["prompt"] for r in runs if r["kind"] == "muse"),
+                         "Một phụ nữ trẻ nhìn thẳng ống kính, khuôn mặt rõ, đang nói chuyện tự nhiên trong phòng khách sáng")
+        return self.trial_form("muse", voice, busy, '<label>Mô tả nhân vật<textarea name="prompt" rows="3" maxlength="2000" required>'
+                               f'{esc(described)}</textarea></label>', "Quay thử")
+
+    def trial_latentsync(self, voice, busy):
+        if not self.cfg.fal_key:
+            return empty("Chưa có khóa fal.ai.", "/portal/settings#fal", "Mở Cấu hình")
+        clips = [c for c in self.service.trial.clips() if c["seconds"] >= voice["seconds"]]
+        if not clips:
+            return empty("Chưa có video MUSE nào dài hơn giọng đọc.", "/portal/muse", "Tạo video MUSE")
+        options = "".join(f'<option value="{c["id"]}">#{c["id"]} · {c["seconds"]} giây · {esc(c["topic"][:60])}</option>' for c in clips)
+        return self.trial_form("latentsync", voice, busy, '<label>Clip gốc<small class="side">Chọn clip thấy rõ mặt</small>'
+                               f'<select name="clip">{options}</select></label>', "Khớp miệng")
+
+    def trial_result(self, r):
+        tone, label = {"done": ("ok", "Xong"), "failed": ("bad", "Lỗi")}.get(r["status"], ("busy", "Đang chạy"))
+        if r["status"] == "done":
+            body = f'<video class="player" controls playsinline preload="metadata" src="/media/{esc(r["file"])}"></video>'
+        elif r["error"]:
+            fault = explain(r["error"])
+            body = f'<p>{esc(fault.text)}</p>{raw_box(fault.raw)}'
+        else:
+            body = '<p class="muted">Thường mất vài phút. Trang tự cập nhật.</p>'
+        remove = "" if label == "Đang chạy" else button("/portal/lipsync/delete", "Xóa", "sm danger", "Xóa bản thử này?",
+                                                        f'<input type="hidden" name="id" value="{r["id"]}">')
+        return card(trial.NAMES[r["kind"]], f'{body}<p class="caption">{esc(r["prompt"])}</p><div class="row"><small class="grow">{self.when(r["created_at"])}</small>{remove}</div>',
+                    aside=dot(label, tone))
 
     def job_actions(self, j, content_id):
         base, extra = f"/portal/job/{j['id']}", f'<input type="hidden" name="content" value="{content_id}">'
@@ -1013,6 +1084,8 @@ class Portal:
             return f"{len(PLATFORMS)} kênh", None, ""
         if not settings.ready(self.cfg, name):
             return "Chưa kết nối", "", ""
+        if name == "fal":  # fal không công bố cách thử khóa miễn phí
+            return "Đã lưu", "info", "Khóa được kiểm tra khi gửi bản thử đầu tiên."
         last = settings.last_check(self.db, name)
         if not last:
             return "Đã lưu, chưa kiểm tra", "info", ""
@@ -1026,7 +1099,7 @@ class Portal:
             text, tone, detail = self.connection(name)
             here = " here" if not i else ""
             nav += f'<a class="{here}" href="#{name}"><b>{title}</b>{f"<small>{text}</small>" if tone is None else dot(text, tone)}</a>'
-            test = "" if name == "limits" else (f'<button type="button" class="btn" data-test="{name}">{icon("retry")}Kiểm tra kết nối</button>')
+            test = "" if name in ("limits", "fal") else (f'<button type="button" class="btn" data-test="{name}">{icon("retry")}Kiểm tra kết nối</button>')
             fields = "".join(self.setting_field(k) for k in keys)
             if name == "tts":
                 voice = voices.current(self.cfg, self.db, fetch=False)

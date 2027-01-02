@@ -18,7 +18,7 @@ from .service import Rejected, Service
 
 STATIC = Path(__file__).parent / "static"
 TYPES = {".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2", ".txt": "text/plain", ".jpg": "image/jpeg",
-         ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".mp4": "video/mp4", ".mov": "video/quicktime",
+         ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".mov": "video/quicktime",
          ".webm": "video/webm"}
 BACK = ("/portal", "/portal/videos", "/portal/schedule")
 MAX_UPLOAD = 200_000_000
@@ -27,9 +27,15 @@ MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch b�
             "script": "Đang dựng lại video", "approve": "Đã duyệt", "reject": "Đã từ chối",
             "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng", "published": "Đã ghi nhận bài đã đăng", "cancel": "Đã hủy bài đăng", "caption": "Đã lưu caption", "voice": "Đã chọn giọng đọc",
             "muse": "Đã gửi cho MUSE, video sẽ về sau vài phút",
+            "trial_voice": "Đã tạo giọng đọc thử", "trial": "Đã gửi bản thử, kết quả sẽ hiện trên trang này sau vài phút",
             "account": "Đã cập nhật tài khoản", "created": "Đã tạo tài khoản, hãy gửi mật khẩu tạm cho người dùng",
             "password": "Đã đổi mật khẩu", "permissions": "Đã lưu ma trận phân quyền",
             "restore": "Đã khôi phục, video chờ duyệt", "platforms": "Đã thêm vào lịch đăng", "settings": "Đã lưu và áp dụng ngay"}
+
+
+def from_script(path):
+    """Địa chỉ do script của trang gọi: lỗi trả về dạng JSON, không chuyển trang."""
+    return path.startswith("/portal/test/") or path == "/portal/muse/caption"
 
 
 def make_handler(service: Service):
@@ -53,7 +59,7 @@ def make_handler(service: Service):
                 ("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "same-origin")])
 
         def forbidden(self):
-            if self.command == "PUT" or self.path.startswith("/portal/test/"):  # gọi từ script
+            if self.command == "PUT" or from_script(self.path):  # gọi từ script
                 return self.reply(403, {"error": "bạn không có quyền dùng chức năng này"})
             self.render("", "Không có quyền", Portal(service, self.access).forbidden(), code=403)
 
@@ -104,12 +110,12 @@ def make_handler(service: Service):
                 ACTOR.set(self.user["username"])
                 if not self.user["must_change"] or path in ("/portal/account", "/portal/account/password"):
                     return True
-                if self.command == "PUT" or path.startswith("/portal/test/"):
+                if self.command == "PUT" or from_script(path):
                     self.reply(403, {"error": "hãy đổi mật khẩu tạm trước"})
                 else:
                     self.redirect("/portal/account")
                 return False
-            if self.command == "PUT" or path.startswith("/portal/test/"):  # gọi từ script
+            if self.command == "PUT" or from_script(path):  # gọi từ script
                 self.reply(401, {"error": "phiên đăng nhập đã hết, hãy tải lại trang"})
             else:
                 target = safe_next(self.path) if self.command in ("GET", "HEAD") else "/portal"
@@ -203,6 +209,12 @@ def make_handler(service: Service):
                 if m := re.fullmatch(r"/portal/test/(ai|facebook|instagram|tiktok|youtube|muse|tts|telegram)", path):
                     ok, message = settings.check(service, m[1])
                     return self.reply(200, {"ok": ok, "message": message})
+                if path == "/portal/muse/caption":
+                    fields = parse_qs(raw.decode(), keep_blank_values=True)
+                    try:
+                        return self.reply(200, {"caption": service.suggest_caption(fields.get("prompt", [""])[0])})
+                    except Rejected as exc:
+                        return self.reply(400, {"error": str(exc)})
                 self.form(path, parse_qs(raw.decode(), keep_blank_values=True), perm)
             except Forbidden:
                 self.forbidden()
@@ -276,7 +288,7 @@ def make_handler(service: Service):
             portal = Portal(service, self.access)
             query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": lambda: portal.schedule(query.get("from", "")),
-                     "assets": portal.assets, "muse": portal.muse_page, "settings": portal.settings_form,
+                     "assets": portal.assets, "muse": portal.muse_page, "lipsync": portal.lipsync_page, "settings": portal.settings_form,
                      "logs": lambda: portal.logs(*(query.get(k, "") for k in ("kind", "who", "days", "q"))),
                      "videos": lambda: portal.videos(query.get("status", ""), query.get("q", "")),
                      "users": portal.users, "permissions": portal.users, "account": portal.account,
@@ -340,6 +352,17 @@ def make_handler(service: Service):
                                                  first.get("caption", "").replace("\r\n", "\n"), me["id"])
                 background(service.muse_submit, content_id)
                 done, target = "muse", "/portal/muse"
+            elif path == "/portal/lipsync/voice":
+                service.trial.voice(first.get("text", ""))
+                done, target = "trial_voice", "/portal/lipsync"
+            elif path in ("/portal/lipsync/muse", "/portal/lipsync/latentsync"):
+                trial_id = service.trial.order(path.rsplit("/", 1)[1], int(first.get("voice") or 0),
+                                               first.get("prompt", "").replace("\r\n", "\n"), int(first.get("clip") or 0))
+                background(service.trial.submit, trial_id)
+                done, target = "trial", "/portal/lipsync"
+            elif path == "/portal/lipsync/delete":
+                service.trial.delete(int(first.get("id") or 0))
+                done, target = "delete", "/portal/lipsync"
             elif path == "/portal/ideas/add":
                 made = service.add_ideas(first.get("topics", ""), first.get("material", ""), me["id"])
                 note = f"Đã thêm {len(made)} ý tưởng" if len(made) > 1 else None
@@ -475,7 +498,7 @@ def make_handler(service: Service):
 
         def media(self, name):
             path = cfg.data / "media" / name
-            if not re.fullmatch(r"[\w-]+\.mp4", name, re.ASCII) or not path.is_file():
+            if not re.fullmatch(r"[\w-]+\.mp[34]", name, re.ASCII) or not path.is_file():
                 return self.reply(404, {"error": "not found"})
             self.send_file(path)
 

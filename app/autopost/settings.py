@@ -31,6 +31,7 @@ FIELDS = {
     "YOUTUBE_DAILY_CAP": ("youtube", "YouTube mỗi ngày", "number", r"[0-9]{1,2}", ""),
     "MUSE_API_KEY": ("muse_key", "Meta Model API key", "secret", TOKEN, "Tạo tại dev.meta.ai"),
     "MUSE_MAX_PER_DAY": ("muse_max", "Video MUSE mỗi ngày", "number", r"[0-9]{1,2}", "Trần chi phí"),
+    "FAL_KEY": ("fal_key", "fal.ai API key", "secret", TOKEN, "Tạo tại fal.ai/dashboard/keys"),
     "ANTHROPIC_API_KEY": ("ai_key", "Claude API key", "secret", TOKEN, "Tạo tại platform.claude.com"),
     "AI_MODEL": ("ai_model", "Mô hình viết kịch bản", "select",
                  r"claude-(opus-5-6|sonnet-5-6|haiku-5-5)", "Opus tốt nhất; Sonnet, Haiku rẻ hơn"),
@@ -61,6 +62,7 @@ GROUPS = [
     ("youtube", "YouTube", "#ff0033", ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN",
                                        "YOUTUBE_PRIVACY", "YOUTUBE_MADE_FOR_KIDS"]),
     ("muse", "Video MUSE", "#0064e0", ["MUSE_API_KEY", "MUSE_MAX_PER_DAY"]),
+    ("fal", "Khớp miệng", "#0f766e", ["FAL_KEY"]),
     ("tts", "Giọng đọc", "#7c3aed", ["ELEVENLABS_API_KEY", "TTS_VOICE_ID", "TTS_MODEL"]),
     ("telegram", "Telegram", "#0ea5e9", ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]),
     ("limits", "Hạn mức 24 giờ", "#059669",
@@ -185,7 +187,7 @@ def last_check(db, name):
 
 
 def ready(cfg, name):
-    return {"ai": bool(cfg.ai_key), "muse": bool(cfg.muse_key), "tts": bool(cfg.tts_key and cfg.tts_voice),
+    return {"ai": bool(cfg.ai_key), "muse": bool(cfg.muse_key), "fal": bool(cfg.fal_key), "tts": bool(cfg.tts_key and cfg.tts_voice),
             "telegram": bool(cfg.telegram_token and cfg.telegram_chat),
             "limits": True}.get(name, name in cfg.enabled_platforms())
 
