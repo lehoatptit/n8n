@@ -64,8 +64,8 @@ def probe(cfg, path):
                            "-show_format", "-show_streams", str(path)]))
 
 
-def tts(cfg, text, out_path):
-    audio = request("POST", f"{cfg.tts_base}/v1/text-to-speech/{cfg.tts_voice}",
+def tts(cfg, text, out_path, voice=""):
+    audio = request("POST", f"{cfg.tts_base}/v1/text-to-speech/{voice or cfg.tts_voice}",
                     headers={"xi-api-key": cfg.tts_key},
                     json_body={"text": text, "model_id": cfg.tts_model}, raw=True, timeout=180)
     if not audio:
@@ -162,9 +162,20 @@ def render(cfg, content_id, scenes):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def publish_file(cfg, source, content_id):
-    """Kiểm tra chuẩn rồi chuyển vào thư mục media với tên khó đoán."""
+def publish_file(cfg, source, content_id, repair=False):
+    """Kiểm tra chuẩn rồi chuyển vào thư mục media với tên khó đoán.
+
+    repair: video đã trả tiền, sai định dạng thì chuyển mã một lần thay vì bỏ.
+    """
     errors = check(probe(cfg, source))
+    if errors and repair:
+        fixed = source.with_name("fixed-" + source.name)
+        try:
+            run([cfg.ffmpeg, "-y", "-v", "error", "-i", str(source), "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast",
+                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-movflags", "+faststart", str(fixed)])
+            return publish_file(cfg, fixed, content_id)
+        finally:
+            fixed.unlink(missing_ok=True)
     if errors:
         raise RuntimeError("video không đạt chuẩn: " + "; ".join(errors))
     media = cfg.data / "media"

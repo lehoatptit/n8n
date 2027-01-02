@@ -411,21 +411,22 @@ class PortalTest(Base):
         import re
         self.approved(["facebook"], at=now() + 3600)
         self.svc.add_idea("ý")
-        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets", "/portal/voices", "/portal/muse",
-                 "/portal/settings", "/portal/logs", "/portal/users", "/portal/permissions", "/portal/account", "/portal/video/1", "/portal/video/2", "/portal/review"]
-        routes = re.compile(r"/portal(/(static/[a-z]+\.css|review|ideas|muse|videos|schedule|assets|voices|settings|logs|users|permissions|account|video/\d+))?")
-        posts = re.compile(r"/portal/(settings(/auto)?|logout|account/password|permissions|users/add|ideas/(add|write-all)|jobs/retry|assets/delete|voices/choose|muse/create|video/\d+/(write|delete|update|retry|"
-                           r"script|approve|reject|back|restore|platforms)|job/\d+/(now|reschedule|cancel|restore|"
+        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets", "/portal/voices", "/portal/muse", "/portal/muse/voices",
+                 "/portal/lipsync", "/portal/settings", "/portal/logs", "/portal/users", "/portal/permissions", "/portal/account", "/portal/video/1", "/portal/video/2", "/portal/review"]
+        routes = re.compile(r"/portal(/(static/[a-z]+\.css|review|ideas|muse(/voices)?|lipsync|videos|schedule|assets|voices|settings|logs|users|permissions|account|video/\d+))?")
+        posts = re.compile(r"/portal/(settings(/auto)?|logout|permissions|users/add|ideas/(add|write-all)|jobs/retry|assets/delete|voices/choose|muse/(create|choose)|lipsync/(voice|muse|latentsync|delete|choose)|video/\d+/(write|delete|update|retry|"
+                           r"script|approve|reject|back|restore|platforms|rename|lipsync|version)|job/\d+/(now|reschedule|cancel|restore|"
                            r"published|retry|caption|confirm))")
         for path in pages:
             page = self.view(path)
             for href in re.findall(r'href="(/portal[^"#?]*)', page):
                 self.assertTrue(routes.fullmatch(href), f"{path}: {href}")
             for action in re.findall(r'method="post" action="([^"]+)"', page):
-                self.assertTrue(posts.fullmatch(action), f"{path}: {action}")
+                self.assertTrue(action == "/portal/account/password" or posts.fullmatch(action), f"{path}: {action}")
     # --- chọn giọng đọc ---
 
     def test_voice_library_lists_vietnamese_with_preview(self):
+        self.fake.faults["plan"] = 401  # không biết gói thì vẫn nhắc
         page = self.view("/portal/voices?gender=female&q=Yen&page=1")
         self.assertEqual({k: self.fake.voice_query[k] for k in ("language", "gender", "search", "page")},
                          {"language": "vi", "gender": "female", "search": "Yen", "page": "1"})
@@ -514,7 +515,7 @@ class PortalTest(Base):
 
     def test_muse_input_limits_and_daily_cap(self):
         for seconds, prompt, caption in (("3", "a", "c"), ("31", "a", "c"), ("x", "a", "c"), ("10", " ", "c"),
-                                         ("10", "a", "")):
+                                         ("10", "a", "#a " * 31)):
             with self.assertRaises(Rejected):
                 self.svc.muse_create(prompt, seconds, caption)
         self.cfg.muse_max = 2

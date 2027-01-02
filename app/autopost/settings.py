@@ -7,6 +7,7 @@ import json
 import os
 import re
 
+from . import lipsync
 from .core import ApiError, now, request
 from .platforms import tiktok_token
 from .youtube import token as youtube_token
@@ -31,6 +32,7 @@ FIELDS = {
     "YOUTUBE_DAILY_CAP": ("youtube", "YouTube mỗi ngày", "number", r"[0-9]{1,2}", ""),
     "MUSE_API_KEY": ("muse_key", "Meta Model API key", "secret", TOKEN, "Tạo tại dev.meta.ai"),
     "MUSE_MAX_PER_DAY": ("muse_max", "Video MUSE mỗi ngày", "number", r"[0-9]{1,2}", "Trần chi phí"),
+    "FAL_KEY": ("fal_key", "fal.ai API key", "secret", TOKEN, "Tạo tại fal.ai/dashboard/keys"),
     "ANTHROPIC_API_KEY": ("ai_key", "Claude API key", "secret", TOKEN, "Tạo tại platform.claude.com"),
     "AI_MODEL": ("ai_model", "Mô hình viết kịch bản", "select",
                  r"claude-(opus-5-6|sonnet-5-6|haiku-5-5)", "Opus tốt nhất; Sonnet, Haiku rẻ hơn"),
@@ -61,6 +63,7 @@ GROUPS = [
     ("youtube", "YouTube", "#ff0033", ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN",
                                        "YOUTUBE_PRIVACY", "YOUTUBE_MADE_FOR_KIDS"]),
     ("muse", "Video MUSE", "#0064e0", ["MUSE_API_KEY", "MUSE_MAX_PER_DAY"]),
+    ("fal", "Khớp miệng", "#0f766e", ["FAL_KEY"]),
     ("tts", "Giọng đọc", "#7c3aed", ["ELEVENLABS_API_KEY", "TTS_VOICE_ID", "TTS_MODEL"]),
     ("telegram", "Telegram", "#0ea5e9", ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]),
     ("limits", "Hạn mức 24 giờ", "#059669",
@@ -156,6 +159,10 @@ def test_connection(service, name):
             request("GET", f"{cfg.muse_base}/v1/videos?limit=1", timeout=20,
                     headers={"Authorization": f"Bearer {cfg.muse_key}"})
             return True, "Khóa MUSE hợp lệ (kiểm tra này không mất phí)"
+        if name == "fal" and cfg.fal_key:  # xem bảng giá cần khóa đúng nhưng không mất phí
+            request("GET", f"{cfg.fal_api}/v1/models/pricing?endpoint_id={lipsync.MODEL}", timeout=20, redirect=False,
+                    headers={"Authorization": f"Key {cfg.fal_key}"})
+            return True, "Khóa fal.ai hợp lệ (kiểm tra này không mất phí, không cho biết số dư)"
         if name == "tts" and cfg.tts_key and cfg.tts_voice:
             voice = request("GET", f"{cfg.tts_base}/v1/voices/{cfg.tts_voice}",
                             headers={"xi-api-key": cfg.tts_key}, timeout=20)
@@ -169,6 +176,16 @@ def test_connection(service, name):
         return False, str(exc)[:250]
     except (KeyError, TypeError):
         return False, "Phản hồi thiếu dữ liệu, kiểm tra lại ID"
+
+
+def same_keys(cfg):
+    """Các nhóm dịch vụ đang dùng chung một khóa bí mật: [(mã nhóm, mã nhóm)...]. Không bao giờ trả về khóa."""
+    found = {}
+    for group, _, _, keys in GROUPS:
+        for key in keys:
+            if FIELDS[key][2] == "secret" and (value := _get(cfg, key)):
+                found.setdefault(value, []).append(group)
+    return [groups for groups in found.values() if len(set(groups)) > 1]
 
 
 def check(service, name):
@@ -185,7 +202,7 @@ def last_check(db, name):
 
 
 def ready(cfg, name):
-    return {"ai": bool(cfg.ai_key), "muse": bool(cfg.muse_key), "tts": bool(cfg.tts_key and cfg.tts_voice),
+    return {"ai": bool(cfg.ai_key), "muse": bool(cfg.muse_key), "fal": bool(cfg.fal_key), "tts": bool(cfg.tts_key and cfg.tts_voice),
             "telegram": bool(cfg.telegram_token and cfg.telegram_chat),
             "limits": True}.get(name, name in cfg.enabled_platforms())
 

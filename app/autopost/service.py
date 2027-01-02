@@ -2,22 +2,25 @@
 import json
 import os
 import re
+import secrets
 import threading
 import time
 
-from . import ai, muse, settings, video, voices
-from .core import ACTOR, ApiError, Config, DB, notify, now
+from . import ai, muse, settings, trial, video, voices
+from .core import ACTOR, ApiError, Config, DB, Rejected, notify, now
+from .explain import explain
 from .platforms import ADAPTERS
+from .take import Takes
+from .trial import Trial
 
 MAX_CAPTION = 2200
 MAX_TAGS = 30
 MAX_ATTEMPTS = 5
+MAX_SUGGESTIONS = 50  # số lần nhờ AI gợi ý caption trong 24 giờ
+SUGGESTED = "Nhờ AI gợi ý caption"
 MAX_WORKING_SECONDS = 3600
 DAY = 86400
-
-
-class Rejected(Exception):
-    """Yêu cầu vi phạm quy tắc nghiệp vụ."""
+MAX_TITLE = 100
 
 
 def caption_errors(text):
@@ -47,12 +50,17 @@ def stage(content, jobs):
     return "cancelled"
 
 
-def parse_llm(response):
-    """Đọc phản hồi Messages API của Claude."""
+def answer(response):
+    """Phần chữ trong phản hồi Messages API của Claude."""
     stop = response.get("stop_reason")
     if stop != "end_turn":
         raise Rejected(f"AI dừng bất thường: {stop}")
-    text = next((b["text"] for b in response.get("content", []) if b.get("type") == "text"), None)
+    return next((b["text"] for b in response.get("content", []) if b.get("type") == "text"), None)
+
+
+def parse_llm(response):
+    """Đọc kịch bản từ phản hồi của Claude."""
+    text = answer(response)
     try:
         script = json.loads(text)
         scenes = script["scenes"]
@@ -74,6 +82,8 @@ class Service:
         self.render_lock = threading.Lock()
         self.tick_lock = threading.Lock()
         self.muse_lock = threading.Lock()
+        self.trial, self.takes = Trial(self), Takes(self)
+        self.lengths = {}  # file video -> số giây thật
         self.wake = threading.Event()  # có bài vừa được lệnh đăng ngay
 
     # --- ý tưởng và kịch bản ---
@@ -125,6 +135,8 @@ class Service:
         content = self.get(content_id)
         with self.db.tx() as c:
             c.execute("begin immediate")
+            if c.execute("select 1 from take where content_id=? and status in ('sending','running')", (content_id,)).fetchone():
+                raise Rejected("video đang được khớp miệng, đợi xong rồi xóa")
             if c.execute("select 1 from job where content_id=?", (content_id,)).fetchone():
                 raise Rejected("nội dung đã có bài đăng, không xóa được")
             if not c.execute("delete from content where id=? and status in ('idea','review','rejected','failed')",
@@ -132,11 +144,40 @@ class Service:
                 raise Rejected("nội dung đang được xử lý, thử lại sau")
         if content["video"]:
             self.drop_media(content["video"])
+        self.takes.purge(content_id)
         self.log(f"Xóa nội dung #{content_id}: {content['topic']}")
 
     def drop_media(self, name):
         (self.cfg.data / "media" / name).unlink(missing_ok=True)
         video.thumb_path(self.cfg, name).unlink(missing_ok=True)
+
+    def rename(self, content_id, title):
+        title = " ".join(title.split())
+        if len(title) > MAX_TITLE:
+            raise Rejected(f"tên video tối đa {MAX_TITLE} ký tự")
+        self.db.update("content", content_id, title=title or None)
+
+    def clip_seconds(self, name):
+        """Độ dài thật của một file video; 0 nếu không đọc được. File không bao giờ bị ghi đè nên nhớ được."""
+        if name not in self.lengths:
+            try:
+                self.lengths[name] = float(video.probe(self.cfg, self.cfg.data / "media" / name)["format"]["duration"])
+            except (RuntimeError, OSError, KeyError, ValueError):
+                return 0
+        return self.lengths[name]
+
+    def read_aloud(self, text, voice_id, prefix):
+        """Đọc thành MP3 trong thư mục media. Trả về (tên file, số giây)."""
+        name = f"{prefix}-{secrets.token_urlsafe(16)}.mp3"
+        target = self.cfg.data / "media" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            video.tts(self.cfg, text, target, voice_id)
+            return name, float(video.probe(self.cfg, target)["format"]["duration"])
+        except (ApiError, RuntimeError, KeyError, ValueError) as exc:
+            target.unlink(missing_ok=True)
+            self.log(f"Không tạo được giọng đọc: {exc}", level="error")
+            raise Rejected("không tạo được giọng đọc, xem chi tiết ở Nhật ký") from None
 
     def claim_many(self, ids):
         """Giữ chỗ nhiều ý tưởng cho đến khi hết hạn mức ngày. Trả về (các mã đã giữ, lý do dừng)."""
@@ -273,6 +314,8 @@ class Service:
         # Dừng đúng lúc đang gửi lệnh tính tiền: không biết MUSE đã nhận chưa, không được gửi lại.
         self.db.run("update content set status='failed', error=? where status='muse_sending'",
                     "Dừng giữa chừng khi gửi lệnh MUSE. Kiểm tra dev.meta.ai trước khi tạo lại")
+        self.trial.recover()
+        self.takes.recover()
 
     def pending_renders(self):
         return [r["id"] for r in self.db.all("select id from content where status='rendering'")]
@@ -301,24 +344,63 @@ class Service:
 
     # --- video MUSE (tính tiền theo giây) ---
 
-    def muse_create(self, prompt, seconds, caption, owner=None):
+    def muse_create(self, prompt, seconds, caption, owner=None, title="", sound=0):
+        """sound: mã file giọng ElevenLabs để nhân vật nói theo; 0 là tiếng gốc của MUSE."""
         prompt, caption = prompt.strip(), caption.strip()
         if not prompt or len(prompt) > 4000:
             raise Rejected("mô tả video cần 1-4000 ký tự")
         if not str(seconds).isdigit() or not muse.MIN_SECONDS <= int(seconds) <= muse.MAX_SECONDS:
             raise Rejected(f"độ dài từ {muse.MIN_SECONDS} đến {muse.MAX_SECONDS} giây")
-        if error := caption_errors(caption):
+        if caption and (error := caption_errors(caption)):  # để trống được, khi duyệt mới bắt buộc
             raise Rejected(error)
-        script = {"muse": {"seconds": int(seconds)}, "captions": {p: caption for p in ADAPTERS}}
+        title = " ".join(title.split())
+        if len(title) > MAX_TITLE:
+            raise Rejected(f"tên video tối đa {MAX_TITLE} ký tự")
+        made = {"seconds": int(seconds)}
+        if sound:
+            voice = self.takes.sound(sound, owner)
+            need = trial.muse_seconds(voice["seconds"])
+            if need > muse.MAX_SECONDS:
+                raise Rejected(f"giọng dài {voice['seconds']:.0f} giây, cần dưới 29 giây: rút ngắn lời thoại")
+            if int(seconds) < need:
+                raise Rejected(f"giọng dài {voice['seconds']:.1f} giây, video cần ít nhất {need} giây")
+            made |= {"sound": voice["id"], "line": voice["text"], "voice": voice["voice"]}
+        script = {"muse": made, "captions": {p: caption for p in ADAPTERS}}
         with self.db.tx() as c:
             c.execute("begin immediate")
             self.muse_quota(c)
             content_id = c.execute(
-                "insert into content(topic,material,script,status,owner_id,created_at) values(?,?,?,'muse_wait',?,?)",
-                (prompt.splitlines()[0][:200], prompt, json.dumps(script, ensure_ascii=False), owner, now())).lastrowid
+                "insert into content(title,topic,material,script,status,owner_id,created_at) values(?,?,?,?,'muse_wait',?,?)",
+                (title or None, prompt.splitlines()[0][:200], prompt, json.dumps(script, ensure_ascii=False), owner, now())).lastrowid
             c.execute("insert into muse(content_id,sent_at) values(?,?)", (content_id, now()))
+            if sound:
+                c.execute("update take set content_id=? where id=? and content_id is null", (content_id, sound))
         self.log(f"Đặt video MUSE {seconds}s", content_id)
         return content_id
+
+    def suggest_caption(self, prompt):
+        """Nhờ Claude viết caption từ mô tả cảnh quay. Chỉ trả chữ về cho người dùng sửa, không lưu và không đăng."""
+        prompt = prompt.strip()
+        if not prompt or len(prompt) > 4000:
+            raise Rejected("nhập Mô tả cảnh quay trước, tối đa 4000 ký tự")
+        if not self.cfg.ai_key:
+            raise Rejected("chưa nhập khóa Claude trong Cấu hình")
+        with self.db.tx() as c:
+            c.execute("begin immediate")
+            used = c.execute("select count(*) from event where message=? and at>?", (SUGGESTED, now() - DAY)).fetchone()[0]
+            if used >= MAX_SUGGESTIONS:
+                raise Rejected(f"đã gợi ý {MAX_SUGGESTIONS} caption trong 24 giờ")
+            c.execute("insert into event(at,level,message,actor) values(?,'info',?,?)", (now(), SUGGESTED, ACTOR.get()))
+        try:
+            caption = json.loads(answer(ai.write_caption(self.cfg, prompt)))["caption"].strip()
+        except ApiError as exc:
+            self.log(f"AI gợi ý caption lỗi: {exc}", level="error")
+            raise Rejected(explain(str(exc)).text) from None
+        except (TypeError, KeyError, ValueError, AttributeError):
+            raise Rejected("AI trả lời sai định dạng, hãy bấm lại") from None
+        if error := caption_errors(caption):
+            raise Rejected(f"gợi ý của AI không dùng được ({error}), hãy bấm lại")
+        return caption
 
     def muse_quota(self, c):
         if not self.cfg.muse_key:
@@ -350,8 +432,16 @@ class Service:
             return
         content = self.get(content_id)
         row = self.db.one("select * from muse where content_id=? order by id desc limit 1", content_id)
+        order, prompt, sound = json.loads(content["script"])["muse"], content["material"], ""
+        if order.get("sound"):
+            try:
+                sound = self.takes.url(self.takes.sound(order["sound"], content["owner_id"])["file"])
+            except Rejected as exc:  # chưa gửi gì nên chưa mất tiền
+                self.db.run("delete from muse where id=?", row["id"])
+                return self.fail_content(content_id, str(exc))
+            prompt = muse.speaking(prompt, order["line"])
         try:
-            video_id = muse.create(self.cfg, content["material"], json.loads(content["script"])["muse"]["seconds"])
+            video_id = muse.create(self.cfg, prompt, order["seconds"], sound)
         except Exception as exc:
             if re.search(r"-> 4\d\d", str(exc)):  # bị từ chối rõ ràng: không mất tiền, không tính hạn mức
                 self.db.run("delete from muse where id=?", row["id"])
@@ -372,7 +462,10 @@ class Service:
             for row in self.db.all("select id from content where status='muse_wait' order by id"):
                 self.muse_submit(row["id"])
             running = [r["id"] for r in self.db.all("select id from content where status='muse_running' order by id")]
-            return {"jobs": [{"id": i, "status": self.muse_check(i)} for i in running]}
+            jobs = [{"id": i, "status": self.muse_check(i)} for i in running]
+            self.trial.tick()
+            self.takes.tick()
+            return {"jobs": jobs}
         finally:
             self.muse_lock.release()
 
@@ -578,12 +671,14 @@ class Service:
         video.thumb_path(self.cfg, "a-" + name).unlink(missing_ok=True)
         self.log(f"Xóa ảnh nền: {name}")
 
-    def choose_voice(self, voice_id, owner="", name="", preview=""):
-        """Chọn giọng đọc; giọng thư viện được thêm vào tài khoản trước."""
+    def own_voice(self, voice_id, owner="", name=""):
+        """Mã giọng dùng được để đọc; giọng thư viện được thêm vào tài khoản trước."""
         if not self.cfg.tts_key:
             raise Rejected("chưa nhập ElevenLabs API key")
         if not voices.ID.fullmatch(voice_id) or (owner and not voices.ID.fullmatch(owner)):
             raise Rejected("giọng không hợp lệ")
+        if voice_id in voices.PAID and voices.plan(self.cfg) == "free":
+            raise Rejected("giọng này cần gói ElevenLabs trả phí, tài khoản đang dùng gói miễn phí")
         if owner:
             try:
                 voice_id = voices.add(self.cfg, owner, voice_id, name)
@@ -591,6 +686,11 @@ class Service:
                 self.log(f"Không thêm được giọng: {exc}", level="error")
                 raise Rejected("ElevenLabs không cho thêm giọng này (giọng thư viện thường cần gói trả phí). "
                                f"Chi tiết ở Nhật ký") from None
+        return voice_id
+
+    def choose_voice(self, voice_id, owner="", name="", preview=""):
+        """Chọn giọng đọc cho video mới."""
+        voice_id = self.own_voice(voice_id, owner, name)
         if settings.save(self, {"TTS_VOICE_ID": voice_id}):
             raise Rejected("mã giọng không đúng định dạng")
         if name:

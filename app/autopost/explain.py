@@ -5,9 +5,10 @@ from dataclasses import dataclass
 
 NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
 HOSTS = [("anthropic", "ai", "Claude"), ("elevenlabs", "tts", "ElevenLabs"), ("api.meta.ai", "muse", "MUSE"),
+         ("fal.run", "fal", "fal.ai"), ("api.fal.ai", "fal", "fal.ai"),
          ("facebook", "facebook", "Facebook"), ("tiktok", "tiktok", "TikTok"), ("google", "youtube", "YouTube"),
          ("telegram", "telegram", "Telegram")]
-CALL = re.compile(r"(?:GET|POST|PUT|DELETE|tải video MUSE)(?: (\S+))? -> (\w+):? ?(.*)", re.S)
+CALL = re.compile(r"(?:GET|POST|PUT|DELETE|tải video MUSE|tải video khớp miệng)(?: (\S+))? -> (\w+):? ?(.*)", re.S)
 UNKNOWN_RESULT = re.compile(r"không xác định được kết quả|xử lý quá 1 giờ")
 
 
@@ -57,11 +58,11 @@ def explain(error, platform=""):
             return Fault(subject, "Có lỗi ngoài dự kiến. Thử lại; nếu vẫn lỗi, gửi phản hồi gốc cho người hỗ trợ.",
                          "Lỗi", error)
         return Fault(subject, error[:1].upper() + error[1:], "Lỗi")
-    host, code, detail = found[1] or "api.meta.ai", found[2], found[3].strip()
+    host, code, detail = found[1] or ("queue.fal.run" if "khớp miệng" in error else "api.meta.ai"), found[2], found[3].strip()
     section, service = next(((s, n) for key, s, n in HOSTS if key in host), (platform, name or host))
     message, inner = original(detail)
     raw = (f"{code} {message}" if code.isdigit() else error).strip()
-    if "robots.txt" in detail or "FileUrlProcessingError" in detail:
+    if section != "fal" and ("robots.txt" in detail or "FileUrlProcessingError" in detail):
         return Fault(f"{name or service} không tải được video", f"{service} không tải được file video từ máy chủ của bạn "
                      "(lỗi 403). Ứng dụng nay gửi thẳng file, bấm Đăng lại là được.", "Lỗi 403", raw)
     if not code.isdigit():

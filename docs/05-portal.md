@@ -12,11 +12,11 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 | Ý tưởng | `/portal/ideas` | Thêm (một hoặc nhiều dòng), sửa, xóa; viết từng ý hoặc viết tất cả; bật tắt tự viết |
 | Video | `/portal/videos` | Lọc theo trạng thái, tìm, tải video dựng sẵn; duyệt hoặc đăng lại ngay trên từng video |
 | Duyệt nhanh | `/portal/review` | Xem toàn màn hình từng video chờ duyệt, duyệt hoặc từ chối rồi sang video kế (chủ yếu cho điện thoại) |
-| Chi tiết | `/portal/video/<id>` | Xem, sửa lời đọc, duyệt, lên lịch, từ chối, xử lý lỗi, quản lý bài đăng |
+| Chi tiết | `/portal/video/<id>` | Xem, đổi tên, khớp miệng ([chi tiết](06-muse-youtube.md)), sửa lời đọc, duyệt, lên lịch, từ chối, xử lý lỗi, quản lý bài đăng |
 | Lịch đăng | `/portal/schedule` | Lịch 7 ngày, kéo để đổi ngày, cột video chờ duyệt; đăng ngay, đăng theo lịch, hủy, khôi phục ([chi tiết](09-dang-ngay-va-len-lich.md)) |
 | Ảnh nền | `/portal/assets` | Kéo thả nhiều tệp, lọc, xem lớn, xóa ảnh và clip nền |
-| Cấu hình | `/portal/settings` | Khóa API, tài khoản, phong cách nội dung, hạn mức, kiểm tra kết nối |
-| Giọng đọc | `/portal/voices` (mở được ngay trong Cấu hình) | Nghe thử giọng tiếng Việt, lọc nam nữ và vùng miền, chọn |
+| Cấu hình | `/portal/settings` | Khóa API, tài khoản, phong cách nội dung, hạn mức, kiểm tra kết nối; cảnh báo khi hai dịch vụ lưu cùng một khóa |
+| Giọng đọc | `/portal/voices` (mở được ngay trong Cấu hình) | Nghe thử giọng tiếng Việt, lọc nam nữ và vùng miền, chọn. Chỉ áp dụng cho video tạo từ Ý tưởng |
 | Video MUSE | `/portal/muse` | Tạo video AI tính phí, xem tiến độ ([chi tiết](06-muse-youtube.md)) |
 | Nhật ký | `/portal/logs` | Ai làm gì, lỗi gì, lúc nào; gộp lỗi trùng, lọc, sao chép phản hồi gốc |
 | Thành viên | `/portal/users` (`/portal/permissions` mở cùng trang) | Tạo, khóa, đổi vai trò, đặt lại mật khẩu; công tắc quyền của vai trò Người dùng |
