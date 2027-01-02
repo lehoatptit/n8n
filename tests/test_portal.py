@@ -5,6 +5,7 @@ import unittest
 import urllib.parse
 
 from test_system import Base, now, video, Rejected, Service
+from autopost import auth
 from autopost.portal import Portal
 
 
@@ -27,6 +28,12 @@ class PortalTest(Base):
         self.post(f"/portal/video/{cid}/write", {})
         self.wait(cid, "review")
         return cid
+
+    def test_http_warning_is_removed_by_browser_on_https(self):
+        page = auth.login_page(insecure=True)
+        self.assertIn('class="warn"', page)
+        self.assertIn("if(location.protocol==='https:')document.querySelector('.warn')?.remove();", page)
+        self.assertNotIn('class="warn"', auth.login_page())
 
     def test_login_page_and_session(self):
         status, body = self.http("GET", "/portal/login", auth=None)
