@@ -7,7 +7,7 @@ import json
 import os
 import re
 
-from .core import ApiError, request
+from .core import ApiError, now, request
 from .platforms import tiktok_token
 from .youtube import token as youtube_token
 
@@ -119,6 +119,9 @@ def save(service, form):
             json.dump(stored, f)
         os.replace(temp, _path(service.cfg))
         apply(service.cfg, changes)
+        for name, _, _, keys in GROUPS:  # khóa đã đổi thì kết quả kiểm tra cũ không còn đúng
+            if set(keys) & set(changes) or name == "instagram" and "FB_PAGE_TOKEN" in changes:
+                service.db.run("delete from kv where key=?", "test_" + name)
         if any(k.startswith("TIKTOK_") for k in changes):
             service.db.run("delete from kv where key in ('tiktok_access','tiktok_expires')")
         if any(k.startswith("YOUTUBE_") for k in changes):
@@ -166,6 +169,19 @@ def test_connection(service, name):
         return False, str(exc)[:250]
     except (KeyError, TypeError):
         return False, "Phản hồi thiếu dữ liệu, kiểm tra lại ID"
+
+
+def check(service, name):
+    """Kiểm tra kết nối và nhớ kết quả để hiện trạng thái trên trang."""
+    ok, message = test_connection(service, name)
+    service.db.run("insert or replace into kv(key,value) values(?,?)", "test_" + name,
+                   json.dumps({"ok": ok, "message": message, "at": now()}, ensure_ascii=False))
+    return ok, message
+
+
+def last_check(db, name):
+    row = db.one("select value from kv where key=?", "test_" + name)
+    return json.loads(row["value"]) if row else None
 
 
 def ready(cfg, name):

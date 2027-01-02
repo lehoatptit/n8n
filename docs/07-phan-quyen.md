@@ -39,7 +39,7 @@ flowchart TD
   E --> V
 ```
 
-1. Người dùng thêm ý tưởng rồi bấm "Viết & dựng ngay", hoặc tải video dựng sẵn.
+1. Người dùng thêm ý tưởng rồi bấm "Viết và dựng ngay", hoặc tải video dựng sẵn.
 2. Video xong chuyển sang **Chờ duyệt**. Telegram báo cho quản trị viên.
 3. Quản trị viên duyệt (chọn nền tảng, sửa caption, chọn giờ) hoặc từ chối kèm lý do.
 4. Bị từ chối: người dùng đọc lý do, sửa lời đọc, video dựng lại và quay về **Chờ duyệt**. Video tải sẵn thì xóa và tải bản mới.
@@ -61,7 +61,7 @@ Chỉ khóa, không xóa tài khoản, để nội dung và nhật ký vẫn bi�
 
 ## 3. Ma trận phân quyền
 
-✅ luôn có · ❌ không bao giờ có · 🔓 mặc định bật · 🔒 mặc định tắt. Hai loại sau quản trị viên đổi được tại `/portal/permissions`, có hiệu lực ngay.
+✅ luôn có · ❌ không bao giờ có · 🔓 mặc định bật · 🔒 mặc định tắt. Hai loại sau quản trị viên đổi được bằng công tắc tại trang Thành viên (`/portal/users`), có hiệu lực ngay.
 
 | Mã quyền | Chức năng | Quản trị viên | Người dùng | Phạm vi của người dùng |
 |---|---|:-:|:-:|---|

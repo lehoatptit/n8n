@@ -33,6 +33,7 @@ flowchart TD
   D -->|Bị từ chối| F[Lỗi]
   D -->|Không rõ kết quả| K[Cần kiểm tra]
   F -->|Đăng lại| D
+  F -->|Đặt giờ| G
   K -->|Đăng lại| D
   K -->|Đã thấy trên trang| P
 ```
@@ -71,7 +72,7 @@ Quyền không đổi: duyệt kèm đăng ngay hoặc lên lịch cần `conten
 | Trạng thái hiển thị "Đang đăng" | `job_state()` trong `service.py`, `moving()` trong `portal.py` |
 | Đọc và kiểm tra giờ theo nút bấm (`mode=now` hoặc `mode=schedule`) | `Portal.pick_time()` |
 | Form hai nút, ô giờ | `publish_form()`, `time_input()`, `job_actions()` trong `portal.py` |
-| Hộp xác nhận theo từng nút | script trong `theme.py` |
+| Hộp xác nhận theo từng nút | `app/autopost/static/portal.js` |
 
 - Không đổi cấu trúc database, `.env`, nginx hay workflow n8n.
 - Nhánh n8n "Đăng bài đến hạn" vẫn giữ làm dự phòng. Khóa `tick_lock` và khóa theo bài bảo đảm hai bên không đăng trùng.

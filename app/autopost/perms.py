@@ -29,12 +29,14 @@ PAGE_PERMS = {"": (), "videos": (), "schedule": (), "account": (),
               "ideas": ("content.create", "content.produce"), "muse": ("muse.create",),
               "assets": ("assets.upload", "assets.delete"), "voices": ("settings.manage",),
               "settings": ("settings.manage",), "logs": ("logs.view",),
-              "users": ("users.manage",), "permissions": ("users.manage",)}
+              "review": ("content.approve",), "users": ("users.manage",), "permissions": ("users.manage",)}
 VIDEO_PERMS = {"update": "content.create", "write": "content.produce", "script": "content.produce",
                "retry": "content.produce", "delete": "content.delete",
                **dict.fromkeys(("approve", "reject", "restore", "back", "platforms"), "content.approve")}
 OWN_ONLY = ("content.create", "content.produce", "content.delete")
-POST_PERMS = {"/portal/ideas/add": "content.create", "/portal/upload/video": "content.create",
+POST_PERMS = {"/portal/ideas/add": "content.create", "/portal/ideas/write-all": "content.produce",
+              "/portal/jobs/retry": "schedule.manage", "/portal/settings/auto": "settings.manage",
+              "/portal/upload/video": "content.create",
               "/portal/upload/asset": "assets.upload", "/portal/assets/delete": "assets.delete",
               "/portal/muse/create": "muse.create", "/portal/settings": "settings.manage",
               "/portal/voices/choose": "settings.manage", "/portal/account/password": None}
