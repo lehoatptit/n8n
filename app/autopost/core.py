@@ -1,4 +1,5 @@
 """Cấu hình, database, HTTP và thông báo."""
+import contextvars
 import json
 import os
 import sqlite3
@@ -8,6 +9,9 @@ import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
+
+
+ACTOR = contextvars.ContextVar("actor", default="")  # ai đang thao tác, để ghi nhật ký; rỗng = hệ thống
 
 
 class Config:
@@ -110,7 +114,22 @@ create table if not exists kv(key text primary key, value text not null);
 create table if not exists session(id text primary key, expires real not null);
 create table if not exists event(id integer primary key autoincrement, at real not null,
   level text not null, content_id integer, message text not null);
+create table if not exists account(
+  id integer primary key autoincrement,
+  username text not null unique,
+  name text not null,
+  role text not null default 'user',
+  password text not null,
+  active integer not null default 1,
+  must_change integer not null default 1,
+  created_at real not null,
+  last_login real
+);
 """
+# Cột thêm vào bảng đã có ở bản trước. Phiên cũ thuộc về admin (tài khoản số 1).
+COLUMNS = [("content", "owner_id", "integer"), ("event", "actor", "text not null default ''"),
+           ("session", "user_id", "integer not null default 1")]
+ROOT_ID = 1
 
 
 class DB:
@@ -119,6 +138,12 @@ class DB:
         self.path = cfg.data / "autopost.db"
         with self.tx() as c:
             c.executescript(SCHEMA)
+            for table, column, kind in COLUMNS:
+                if column not in {r["name"] for r in c.execute(f"pragma table_info({table})")}:
+                    c.execute(f"alter table {table} add column {column} {kind}")
+            # Quản trị viên gốc: mật khẩu là REVIEW_PASSWORD trong .env, không lưu ở đây.
+            c.execute("insert or ignore into account(id,username,name,role,password,must_change,created_at) "
+                      "values(?,'admin','Quản trị viên gốc','admin','',0,?)", (ROOT_ID, now()))
 
     @contextmanager
     def tx(self):

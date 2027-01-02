@@ -1,50 +1,100 @@
-"""Đăng nhập portal bằng phiên cookie, và trang đăng nhập."""
+"""Tài khoản, mật khẩu, phiên cookie và trang đăng nhập."""
 import hashlib
 import hmac
 import html
 import re
 import secrets
+import sqlite3
 import threading
 from http.cookies import CookieError, SimpleCookie
 
-from .core import now
+from .core import ROOT_ID, now
+from .perms import ROLES
+from .service import Rejected
 
 COOKIE = "op_session"
-USER = "admin"
 TTL = 7 * 86400
 MAX_FAILS, WINDOW = 10, 300
+MIN_PASSWORD, MAX_PASSWORD = 10, 128
+USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
 SAFE_NEXT = re.compile(r"/portal(/[A-Za-z0-9_-]+)*(\?status=[a-z_]+)?")
 
 
 class Locked(Exception):
-    pass
+    """Sai quá nhiều lần, tạm khóa."""
+
+
+class Disabled(Exception):
+    """Đúng mật khẩu nhưng tài khoản đã bị khóa."""
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=5)
+    return f"{salt.hex()}${digest.hex()}"
+
+
+NO_ACCOUNT = hash_password(secrets.token_hex(16))  # tên không tồn tại vẫn tốn thời gian như nhau
+
+
+def matches(password, stored):
+    return hmac.compare_digest(hash_password(password, bytes.fromhex(stored.split("$")[0])), stored)
+
+
+def check_new_password(password):
+    if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
+        raise Rejected(f"mật khẩu cần {MIN_PASSWORD}-{MAX_PASSWORD} ký tự")
 
 
 class Auth:
     def __init__(self, db, cfg):
         self.db, self.cfg = db, cfg
-        self.fails = []
+        self.fails = {}  # tên đăng nhập -> các lần sai gần đây
         self.lock = threading.Lock()
+        self.hashing = threading.Lock()  # scrypt tốn RAM: tính lần lượt
+
+    # --- phiên ---
 
     def _key(self, token):
-        # Khóa theo mật khẩu: đổi mật khẩu thì mọi phiên cũ hết hiệu lực.
+        # Khóa theo mật khẩu gốc: đổi REVIEW_PASSWORD thì mọi phiên cũ hết hiệu lực.
         return hmac.new(self.cfg.review_password.encode(), token.encode(), hashlib.sha256).hexdigest()
 
-    def login(self, user, password):
-        """Trả token phiên, hoặc None nếu sai. Sai quá nhiều thì tạm khóa."""
+    def _verify(self, name, account, password):
+        """Kiểm tra mật khẩu và đếm số lần sai. Locked nếu đã sai quá nhiều."""
         with self.lock:
-            self.fails = [t for t in self.fails if t > now() - WINDOW]
-            if len(self.fails) >= MAX_FAILS:
+            recent = {k: [t for t in v if t > now() - WINDOW] for k, v in self.fails.items()}
+            self.fails = {k: v for k, v in recent.items() if v}
+            if len(self.fails.get(name, [])) >= MAX_FAILS:
                 raise Locked
-            ok = (bool(self.cfg.review_password)
-                  & hmac.compare_digest(user.encode(), USER.encode())
-                  & hmac.compare_digest(password.encode(), self.cfg.review_password.encode()))
-            if not ok:
-                self.fails.append(now())
-                return None
+            # Ghi trước khi tính để nhiều yêu cầu cùng lúc không vượt được trần. Tên không tồn tại
+            # cũng bị đếm, để không dò được tên nào có thật.
+            self.fails.setdefault(name, []).append(now())
+        if len(password) > 1000:
+            return False
+        if account and account["id"] == ROOT_ID:
+            ok = bool(self.cfg.review_password) and hmac.compare_digest(password.encode(),
+                                                                        self.cfg.review_password.encode())
+        else:
+            with self.hashing:
+                ok = matches(password, account["password"] if account else NO_ACCOUNT) and bool(account)
+        if ok:
+            with self.lock:
+                self.fails.pop(name, None)
+        return ok
+
+    def login(self, username, password):
+        """Trả token phiên, hoặc None nếu sai."""
+        name = username.strip().lower()[:64]
+        account = self.db.one("select * from account where username=?", name)
+        if not self._verify(name, account, password):
+            return None
+        if not account["active"]:
+            raise Disabled
         token = secrets.token_urlsafe(32)
         self.db.run("delete from session where expires<?", now())
-        self.db.run("insert into session(id, expires) values(?,?)", self._key(token), now() + TTL)
+        self.db.run("insert into session(id, expires, user_id) values(?,?,?)",
+                    self._key(token), now() + TTL, account["id"])
+        self.db.update("account", account["id"], last_login=now())
         return token
 
     @staticmethod
@@ -55,11 +105,13 @@ class Auth:
             return ""
         return jar[COOKIE].value if COOKIE in jar else ""
 
-    def valid(self, headers):
+    def user(self, headers):
+        """Tài khoản của phiên này (đọc lại từ DB mỗi lần, nên khóa hay đổi vai trò có hiệu lực ngay)."""
         token = self.token(headers)
         if not token or not self.cfg.review_password:
-            return False
-        return bool(self.db.one("select 1 x from session where id=? and expires>?", self._key(token), now()))
+            return None
+        return self.db.one("select a.* from session s join account a on a.id=s.user_id "
+                           "where s.id=? and s.expires>? and a.active=1", self._key(token), now())
 
     def logout(self, headers):
         if self.cfg.review_password:
@@ -70,6 +122,80 @@ class Auth:
         age = TTL if token else 0
         return (f"{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax"
                 + ("; Secure" if secure else ""))
+
+    # --- tài khoản ---
+
+    def create(self, username, name, role, password):
+        username, name = username.strip().lower(), name.strip()
+        if not USERNAME.fullmatch(username):
+            raise Rejected("tên đăng nhập cần 3-32 ký tự: chữ không dấu, số, dấu chấm, gạch")
+        if not 1 <= len(name) <= 80:
+            raise Rejected("họ tên cần 1-80 ký tự")
+        if role not in ROLES:
+            raise Rejected("vai trò không hợp lệ")
+        check_new_password(password)
+        with self.hashing:
+            hashed = hash_password(password)
+        try:
+            self.db.run("insert into account(username,name,role,password,created_at) values(?,?,?,?,?)",
+                        username, name, role, hashed, now())
+        except sqlite3.IntegrityError:
+            raise Rejected("tên đăng nhập đã có người dùng") from None
+        return username
+
+    def _target(self, actor, account_id):
+        account = self.db.one("select * from account where id=?", account_id)
+        if not account:
+            raise Rejected("không tìm thấy tài khoản")
+        if account_id == ROOT_ID:
+            raise Rejected("quản trị viên gốc chỉ đổi được trong file .env trên máy chủ")
+        if account_id == actor["id"]:
+            raise Rejected("không tự khóa, đổi vai trò hay đặt lại mật khẩu của chính mình ở đây")
+        return account
+
+    def set_role(self, actor, account_id, role):
+        account = self._target(actor, account_id)
+        if role not in ROLES:
+            raise Rejected("vai trò không hợp lệ")
+        self.db.update("account", account_id, role=role)
+        return account["username"]
+
+    def set_active(self, actor, account_id, active):
+        account = self._target(actor, account_id)
+        self.db.update("account", account_id, active=int(active))
+        if not active:
+            self.db.run("delete from session where user_id=?", account_id)
+        return account["username"]
+
+    def reset_password(self, actor, account_id, password):
+        account = self._target(actor, account_id)
+        check_new_password(password)
+        with self.hashing:
+            hashed = hash_password(password)
+        self.db.update("account", account_id, password=hashed, must_change=1)
+        self.db.run("delete from session where user_id=?", account_id)
+        with self.lock:
+            self.fails.pop(account["username"], None)
+        return account["username"]
+
+    def change_password(self, account, headers, old, new, again):
+        if account["id"] == ROOT_ID:
+            raise Rejected("mật khẩu quản trị viên gốc đổi bằng REVIEW_PASSWORD trong .env")
+        try:
+            if not self._verify(account["username"], account, old):
+                raise Rejected("mật khẩu hiện tại không đúng")
+        except Locked:
+            raise Rejected("sai quá nhiều lần, thử lại sau 5 phút") from None
+        check_new_password(new)
+        if new != again:
+            raise Rejected("hai lần nhập mật khẩu mới không giống nhau")
+        if new == old:
+            raise Rejected("mật khẩu mới phải khác mật khẩu cũ")
+        with self.hashing:
+            hashed = hash_password(new)
+        self.db.update("account", account["id"], password=hashed, must_change=0)
+        # Giữ phiên đang dùng, đăng xuất các thiết bị khác.
+        self.db.run("delete from session where user_id=? and id<>?", account["id"], self._key(self.token(headers)))
 
 
 def safe_next(target):

@@ -6,7 +6,7 @@ Một người dùng (chủ tài khoản) sản xuất video dọc ngắn và đ
 
 **Trong phạm vi (bản 1):** nhập ý tưởng; AI viết kịch bản và caption; tạo giọng đọc; dựng video từ ảnh/clip có sẵn kèm phụ đề; nhập video đã dựng sẵn; duyệt; lên lịch; đăng Facebook và Instagram; đẩy hộp nháp TikTok; cảnh báo lỗi qua Telegram.
 
-**Ngoài phạm vi (bản 1):** AI tạo ảnh hoặc clip; thống kê hiệu quả; nhiều người dùng; nhiều tài khoản cho một nền tảng; đăng ảnh, story, carousel.
+**Ngoài phạm vi (bản 1):** AI tạo ảnh hoặc clip; thống kê hiệu quả; nhiều tài khoản cho một nền tảng; đăng ảnh, story, carousel. Nhiều người dùng đã có, xem [tài liệu 07](07-phan-quyen.md).
 
 ## 2. Tác nhân
 

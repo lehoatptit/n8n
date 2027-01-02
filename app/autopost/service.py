@@ -5,7 +5,7 @@ import re
 import threading
 
 from . import ai, muse, settings, video, voices
-from .core import ApiError, Config, DB, notify, now
+from .core import ACTOR, ApiError, Config, DB, notify, now
 from .platforms import ADAPTERS
 
 MAX_CAPTION = 2200
@@ -71,11 +71,11 @@ class Service:
 
     # --- ý tưởng và kịch bản ---
 
-    def add_idea(self, topic, material=""):
+    def add_idea(self, topic, material="", owner=None):
         if not topic.strip():
             raise Rejected("thiếu chủ đề")
-        return self.db.run("insert into content(topic,material,created_at) values(?,?,?)",
-                           topic.strip(), material.strip(), now())
+        return self.db.run("insert into content(topic,material,owner_id,created_at) values(?,?,?,?)",
+                           topic.strip(), material.strip(), owner, now())
 
     def next_idea(self):
         """Lấy một ý tưởng và giữ chỗ nó, trong trần chi phí ngày."""
@@ -94,18 +94,18 @@ class Service:
             return dict(row)
 
     def log(self, message, content_id=None, level="info"):
-        self.db.run("insert into event(at,level,content_id,message) values(?,?,?,?)",
-                    now(), level, content_id, message[:600])
+        self.db.run("insert into event(at,level,content_id,message,actor) values(?,?,?,?,?)",
+                    now(), level, content_id, message[:600], ACTOR.get())
         self.db.run("delete from event where id <= (select max(id) from event) - 2000")
 
-    def add_ideas(self, text, material=""):
+    def add_ideas(self, text, material="", owner=None):
         """Mỗi dòng là một ý tưởng."""
         topics = [line.strip() for line in text.splitlines() if line.strip()]
         if not topics:
             raise Rejected("thiếu chủ đề")
         if len(topics) > 100 or any(len(t) > 300 for t in topics) or len(material) > 20000:
             raise Rejected("tối đa 100 ý tưởng, mỗi dòng 300 ký tự, tư liệu 20000 ký tự")
-        return [self.add_idea(t, material) for t in topics]
+        return [self.add_idea(t, material, owner) for t in topics]
 
     def update_idea(self, content_id, topic, material):
         if not topic.strip() or len(topic) > 300 or len(material) > 20000:
@@ -193,9 +193,9 @@ class Service:
             raise Rejected("cần 1-20 cảnh, tổng lời đọc tối đa 1800 ký tự")
         script["scenes"] = [{"voiceover": v} for v in lines]
         if not self.db.run("update content set script=?, status='rendering', error=null "
-                           "where id=? and status in ('review','failed')",
+                           "where id=? and status in ('review','failed','rejected')",
                            json.dumps(script, ensure_ascii=False), content_id):
-            raise Rejected("chỉ sửa được khi đang chờ duyệt hoặc lỗi")
+            raise Rejected("chỉ sửa được khi đang chờ duyệt, bị từ chối hoặc lỗi")
         self.log("Sửa lời đọc, dựng lại", content_id)
 
     def save_script(self, content_id, response):
@@ -239,7 +239,7 @@ class Service:
     def pending_renders(self):
         return [r["id"] for r in self.db.all("select id from content where status='rendering'")]
 
-    def import_video(self, filename, caption, ai_generated=False):
+    def import_video(self, filename, caption, ai_generated=False, owner=None):
         """Đưa video đã dựng sẵn (trong DATA_DIR/inbox) vào hàng chờ duyệt."""
         inbox = (self.cfg.data / "inbox").resolve()
         source = (inbox / filename).resolve()
@@ -248,9 +248,9 @@ class Service:
         if error := caption_errors(caption):
             raise Rejected(error)
         content_id = self.db.run(
-            "insert into content(topic,status,ai_generated,script,created_at) values(?,?,?,?,?)",
+            "insert into content(topic,status,ai_generated,script,owner_id,created_at) values(?,?,?,?,?,?)",
             filename, "rendering_import", int(bool(ai_generated)),
-            json.dumps({"captions": {p: caption for p in ADAPTERS}}, ensure_ascii=False), now())
+            json.dumps({"captions": {p: caption for p in ADAPTERS}}, ensure_ascii=False), owner, now())
         try:
             name = video.publish_file(self.cfg, source, content_id)
         except Exception as exc:
@@ -263,7 +263,7 @@ class Service:
 
     # --- video MUSE (tính tiền theo giây) ---
 
-    def muse_create(self, prompt, seconds, caption):
+    def muse_create(self, prompt, seconds, caption, owner=None):
         prompt, caption = prompt.strip(), caption.strip()
         if not prompt or len(prompt) > 4000:
             raise Rejected("mô tả video cần 1-4000 ký tự")
@@ -276,8 +276,8 @@ class Service:
             c.execute("begin immediate")
             self.muse_quota(c)
             content_id = c.execute(
-                "insert into content(topic,material,script,status,created_at) values(?,?,?,'muse_wait',?)",
-                (prompt.splitlines()[0][:200], prompt, json.dumps(script, ensure_ascii=False), now())).lastrowid
+                "insert into content(topic,material,script,status,owner_id,created_at) values(?,?,?,'muse_wait',?,?)",
+                (prompt.splitlines()[0][:200], prompt, json.dumps(script, ensure_ascii=False), owner, now())).lastrowid
             c.execute("insert into muse(content_id,sent_at) values(?,?)", (content_id, now()))
         self.log(f"Đặt video MUSE {seconds}s", content_id)
         return content_id
@@ -394,10 +394,14 @@ class Service:
 
     # --- duyệt ---
 
-    def approve(self, content_id, captions, scheduled_at):
-        """captions: {nền tảng: caption} cho các nền tảng được chọn."""
+    def approve(self, content_id, captions, scheduled_at, seen=None):
+        """captions: {nền tảng: caption} cho các nền tảng được chọn. seen: file video người duyệt đã xem."""
         self.check_captions(captions)
         with self.db.tx() as c:
+            c.execute("begin immediate")
+            current = c.execute("select video from content where id=?", (content_id,)).fetchone()
+            if seen and current and current["video"] != seen:
+                raise Rejected("video vừa được dựng lại, hãy xem bản mới rồi duyệt")
             changed = c.execute("update content set status='approved' where id=? and status='review'",
                                 (content_id,)).rowcount
             if not changed:
@@ -407,13 +411,17 @@ class Service:
                 [(content_id, p, text, scheduled_at) for p, text in captions.items()])
         self.log("Duyệt: " + ", ".join(captions), content_id)
 
-    def reject(self, content_id):
-        if not self.db.run("update content set status='rejected' where id=? and status='review'", content_id):
+    def reject(self, content_id, reason=""):
+        reason = reason.strip()
+        if len(reason) > 500:
+            raise Rejected("lý do từ chối tối đa 500 ký tự")
+        if not self.db.run("update content set status='rejected', error=? where id=? and status='review'",
+                           f"Bị từ chối: {reason}" if reason else None, content_id):
             raise Rejected("nội dung không ở trạng thái chờ duyệt")
-        self.log("Từ chối", content_id)
+        self.log("Từ chối" + (f": {reason}" if reason else ""), content_id)
 
     def restore_rejected(self, content_id):
-        if not self.db.run("update content set status='review' where id=? and status='rejected' "
+        if not self.db.run("update content set status='review', error=null where id=? and status='rejected' "
                            "and video is not null", content_id):
             raise Rejected("chỉ khôi phục được video đã từ chối")
         self.log("Khôi phục video đã từ chối", content_id)
