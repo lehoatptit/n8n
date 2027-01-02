@@ -18,6 +18,9 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 | Giọng đọc | `/portal/voices` (mở được ngay trong Cấu hình) | Nghe thử giọng tiếng Việt, lọc, chọn |
 | Video MUSE | `/portal/muse` | Tạo video AI tính phí, xem tiến độ ([chi tiết](06-muse-youtube.md)) |
 | Nhật ký | `/portal/logs` | Ai làm gì, lỗi gì, lúc nào |
+| Người dùng | `/portal/users` | Tạo, khóa, đổi vai trò, đặt lại mật khẩu |
+| Phân quyền | `/portal/permissions` | Ma trận quyền của vai trò Người dùng |
+| Tài khoản | `/portal/account` | Đổi mật khẩu của mình |
 
 ## 3. Luồng chính
 
@@ -65,4 +68,4 @@ Sau khi duyệt, trạng thái hiển thị suy ra từ các bài đăng, theo t
 - Việc gọi Claude chuyển từ n8n vào ứng dụng, để khóa, mô hình và phong cách sửa được trên portal và kiểm thử được. n8n giữ vai trò hẹn giờ.
 - Ứng dụng gọi API bằng HTTP của thư viện chuẩn (không dùng SDK) để không thêm phụ thuộc, giống các dịch vụ khác trong dự án.
 - `/review` và `/setup` chuyển hướng sang `/portal`, tránh hai giao diện song song.
-- Đăng nhập bằng trang `/portal/login` (user `admin`, mật khẩu `REVIEW_PASSWORD`). Phiên cookie HttpOnly, hết hạn sau 7 ngày, đăng xuất được, đổi mật khẩu là mất phiên cũ. Sai 10 lần trong 5 phút thì tạm khóa 5 phút (tính chung, vì chỉ có một người dùng; kẻ tấn công có thể làm bạn phải chờ).
+- Đăng nhập bằng trang `/portal/login` (quản trị viên gốc `admin`, mật khẩu `REVIEW_PASSWORD`; tài khoản khác tạo tại `/portal/users`, xem [tài liệu 07](07-phan-quyen.md)). Phiên cookie HttpOnly, hết hạn sau 7 ngày, đăng xuất được, đổi mật khẩu là mất phiên cũ. Sai 10 lần trong 5 phút thì tạm khóa 5 phút (tính riêng từng tên đăng nhập).
