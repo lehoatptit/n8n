@@ -278,13 +278,13 @@ class AccessControlTest(PermissionBase):
         pages = {k: "/portal" + ("/" + k if k else "") for k in perms.PAGE_PERMS}
         for key, path in pages.items():
             self.assertEqual(self.req("admin", "GET", path)[0], 200, path)
-            allowed = key in ("", "videos", "schedule", "account", "ideas", "assets")
+            allowed = key in ("", "videos", "clips", "schedule", "account", "ideas", "assets")
             status, _, body = self.req("lan", "GET", path)
             self.assertEqual(status, 200 if allowed else 403, path)
             self.assertNotIn("••••", body)
-        menu = self.see("lan", "/portal").split("<nav>")[1].split("</nav>")[0]
+        menu = self.see("lan", "/portal").split('<nav aria-label="Menu chính">')[1].split("</nav>")[0]
         self.assertEqual(set(re.findall(r'href="(/portal[^"]*)"', menu)),
-                         {pages[k] for k in ("", "videos", "schedule", "account", "ideas", "assets")})
+                         {pages[k] for k in ("", "videos", "clips", "schedule", "account", "ideas", "assets")})
         self.assertNotIn("Sẵn sàng vận hành", self.see("lan", "/portal"))
 
     def test_tc22_no_visible_button_or_link_is_forbidden(self):

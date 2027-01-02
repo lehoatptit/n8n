@@ -42,10 +42,10 @@ document.addEventListener('click', e => {
   const link = e.target.closest('a[href*="#"]');
   if (link && link.href === location.href) openHash();
   const side = $('#menu');
-  if (e.target.closest('[data-menu]')) { e.preventDefault(); side.classList.add('open'); }
+  if (e.target.closest('[data-menu]')) { e.preventDefault(); side.classList.add('open'); $('nav a', side).focus(); }
   else if (side.classList.contains('open') && !side.contains(e.target)) side.classList.remove('open');
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { $$('details.menu[open]').forEach(d => d.open = false); $('#menu').classList.remove('open'); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { $$('details.menu[open]').forEach(d => d.open = false); if ($('#menu').classList.contains('open')) { $('#menu').classList.remove('open'); $('[data-menu]').focus(); } } });
 document.addEventListener('error', e => { if (e.target.matches?.('.thumb img')) e.target.remove(); }, true);
 
 document.addEventListener('click', async e => {
@@ -212,7 +212,7 @@ $$('form[data-upload]').forEach(form => {
 const view = $('#view');
 $$('[data-view]').forEach(b => b.onclick = () => {
   const item = document.createElement(b.dataset.kind === 'clip' ? 'video' : 'img');
-  if (b.dataset.kind === 'clip') item.controls = item.autoplay = item.muted = true;
+  if (b.dataset.kind === 'clip') { item.controls = item.autoplay = item.playsInline = true; item.muted = !('sound' in b.dataset); }
   item.src = b.dataset.view; $('div', view).replaceChildren(item); view.showModal();
 });
 view?.addEventListener('close', () => $('div', view).replaceChildren());

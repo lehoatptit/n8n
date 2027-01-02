@@ -170,12 +170,21 @@ class Takes:
         row = self.get(take_id, "original", "lipsync")
         if row["content_id"] != content_id or row["status"] != "done":
             raise Rejected("không tìm thấy bản này")
-        if not self.db.run("update content set video=? where id=? and status='review'", row["file"], content_id):
+        if not self.db.run("update content set video=? where id=? and status='review' and exists "
+                           "(select 1 from take where id=? and status='done')", row["file"], content_id, take_id):
             raise Rejected("chỉ đổi được bản khi video đang chờ duyệt")
         self.service.log("Dùng " + ("bản gốc" if row["kind"] == "original" else "bản khớp miệng"), content_id)
 
-    def busy(self, content_id):
-        return bool(self.db.one("select 1 from take where content_id=? and status in ('sending','running')", content_id))
+    def drop(self, content_id, take_id):
+        """Xóa file một bản khớp miệng không dùng; bản gốc và bản đang dùng thì không. Giữ dòng để hạn mức vẫn đếm đúng."""
+        row = self.get(take_id, "lipsync")
+        if row["content_id"] != content_id:
+            raise Rejected("không tìm thấy bản này")
+        if not self.db.run("update take set status='deleted' where id=? and status='done' and not exists "
+                           "(select 1 from content where id=? and video=take.file)", take_id, content_id):
+            raise Rejected("bản này đang được dùng, không xóa được")
+        self.service.drop_media(row["file"])
+        self.service.log("Xóa một bản khớp miệng", content_id)
 
     def purge(self, content_id):
         """Nội dung đã xóa: xóa file, giữ dòng để hạn mức ngày vẫn đếm đúng."""

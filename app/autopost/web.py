@@ -304,6 +304,7 @@ def make_handler(service: Service):
                      "lipsync": lambda: portal.lipsync_page(query.get("voice", "")), "settings": portal.settings_form,
                      "logs": lambda: portal.logs(*(query.get(k, "") for k in ("kind", "who", "days", "q"))),
                      "videos": lambda: portal.videos(query.get("status", ""), query.get("q", "")),
+                     "clips": lambda: portal.clips(query.get("q", "")),
                      "users": portal.users, "permissions": portal.users, "account": portal.account,
                      "voices": lambda: portal.voice_list(*(query.get(k, "") for k in ("tab", "page", "gender", "q", "region", "for"))),
                      "review": lambda: portal.review(query.get("id", ""))}
@@ -452,7 +453,7 @@ def make_handler(service: Service):
                     note = f"{'Mở khóa' if action == 'unlock' else 'Khóa'} tài khoản {name}"
                 service.log(note)
                 done, target = "account", "/portal/users"
-            elif m := re.fullmatch(r"/portal/video/(\d{1,12})/(write|delete|update|retry|script|approve|reject|back|restore|platforms|rename|lipsync|version)", path):
+            elif m := re.fullmatch(r"/portal/video/(\d{1,12})/(write|delete|update|retry|script|approve|reject|back|restore|platforms|rename|lipsync|version|drop)", path):
                 cid, done = int(m[1]), m[2]
                 target = f"/portal/video/{cid}"
                 content = self.visible(cid, perm)
@@ -489,6 +490,9 @@ def make_handler(service: Service):
                     service.rename(cid, first.get("title", ""))
                 elif done == "lipsync":
                     background(service.takes.submit, service.takes.order(cid, self.sound(first), me["id"]))
+                elif done == "drop":
+                    service.takes.drop(cid, int(first.get("take") or 0))
+                    done, target = "delete", "/portal/clips"
                 elif done == "version":
                     service.takes.use(cid, int(first.get("take") or 0))
                 elif done == "restore":
