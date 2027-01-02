@@ -67,8 +67,13 @@ def facebook(ctx, job, content):
         res = graph(ctx, "POST", f"{page}/video_reels", form={"upload_phase": "start"})
         ctx.db.update("job", job["id"], platform_ref=res["video_id"])
         job["platform_ref"] = ref = res["video_id"]
-        request("POST", res["upload_url"], headers={
-            "Authorization": f"OAuth {ctx.cfg.fb_token}", "file_url": video_url(ctx, content)}, timeout=300)
+        # Gửi thẳng file, không đưa URL: Facebook không cần truy cập được máy chủ này.
+        path = ctx.cfg.data / "media" / content["video"]
+        size = str(path.stat().st_size)
+        with path.open("rb") as video:
+            request("POST", res["upload_url"], data=video, timeout=600, headers={
+                "Authorization": f"OAuth {ctx.cfg.fb_token}", "offset": "0", "file_size": size,
+                "Content-Type": "application/octet-stream", "Content-Length": size})
     else:
         # Lần chạy trước dừng giữa chừng: tải lại vào cùng video_id chưa đăng là an toàn.
         status = graph(ctx, "GET", f"{ref}?fields=status").get("status", {})

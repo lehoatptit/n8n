@@ -175,8 +175,7 @@ class Fake:
                 key, data = "fb_finish", {"success": True}
         elif path == "/rupload":
             key, data = "fb_upload", {"success": True}
-            with urllib.request.urlopen(h.headers["file_url"]) as res:  # Meta tải file từ máy chủ mình
-                self.uploaded = res.read()
+            self.uploaded, self.fb_headers = body, dict(h.headers)
         elif path.endswith("/fb-video"):
             done = lambda flag: {"status": "complete" if flag else "not_started"}
             key, data = "fb_status", {"status": {"publishing_phase": done(self.fb_published),
@@ -474,6 +473,18 @@ class SystemTest(Base):
         self.tick(3)
         self.assertEqual(self.jobs()["facebook"]["status"], "published")
         self.assertEqual((self.fake.count("fb_start"), self.fake.count("fb_finish")), (2, 1))
+
+    def test_facebook_sends_file_bytes_without_public_url(self):
+        self.cfg.public_url = "https://khong-ton-tai.invalid"
+        cid = self.approved(["facebook"])
+        self.tick()
+        self.assertEqual(self.jobs()["facebook"]["status"], "published")
+        data = (self.dir / "media" / self.svc.get(cid)["video"]).read_bytes()
+        self.assertEqual(self.fake.uploaded, data)
+        headers = {k.lower(): v for k, v in self.fake.fb_headers.items()}
+        self.assertNotIn("file_url", headers)
+        self.assertEqual((headers["offset"], headers["file_size"], headers["authorization"]),
+                         ("0", str(len(data)), "OAuth tok"))
 
     def test_rejected_publish_call_is_failed_and_can_be_retried(self):
         self.approved(["facebook"])
