@@ -276,6 +276,9 @@ class Portal:
         for group, entries in NAV:
             links = "".join(item(*entry) for entry in entries if shown(entry[0]))
             nav += (f"<h3>{group}</h3>" if group and links else "") + links
+        # Nối vào cuối nhóm Quản trị (nhóm cuối). Người dùng thường đổi mật khẩu trong menu tên mình.
+        if user and self.access.full and not locked:
+            nav += item("account", "Đổi mật khẩu", "lock")
         if user:
             nav += (f'<details class="me menu"><summary>{avatar(user["name"], 0)}<span><b>{esc(user["name"])}</b>'
                     f'<small>{perms.ROLES[user["role"]]}</small></span>{icon("down")}</summary><div class="pop">'
@@ -1409,16 +1412,16 @@ class Portal:
         user = self.access.user
         info = (f'<ul class="lines facts"><li><span>Tên đăng nhập</span><b>{esc(user["username"])}</b></li><li><span>Họ tên</span><b>{esc(user["name"])}</b></li>'
                 f'<li><span>Vai trò</span><b>{perms.ROLES[user["role"]]}</b></li></ul>')
+        form = (f'<div class="note">{icon("alert")}<p>Bạn đang dùng mật khẩu tạm. Hãy đổi mật khẩu để bắt đầu.</p></div>' if user["must_change"] else "")
+        form += ('<form method="post" action="/portal/account/password">'
+                 '<label>Mật khẩu hiện tại<input type="password" name="old" autocomplete="current-password" required></label>'
+                 '<label>Mật khẩu mới<small class="side">Ít nhất 10 ký tự</small><input type="password" name="new" minlength="10" maxlength="128" '
+                 'autocomplete="new-password" required></label>'
+                 '<label>Nhập lại mật khẩu mới<input type="password" name="again" minlength="10" maxlength="128" '
+                 'autocomplete="new-password" required></label><button class="btn primary">Đổi mật khẩu</button></form>')
         if user["id"] == ROOT_ID:
-            form = '<p class="muted">Mật khẩu của quản trị viên gốc là REVIEW_PASSWORD trong file .env trên máy chủ.</p>'
-        else:
-            form = (f'<div class="note">{icon("alert")}<p>Bạn đang dùng mật khẩu tạm. Hãy đổi mật khẩu để bắt đầu.</p></div>' if user["must_change"] else "")
-            form += ('<form method="post" action="/portal/account/password">'
-                     '<label>Mật khẩu hiện tại<input type="password" name="old" autocomplete="current-password" required></label>'
-                     '<label>Mật khẩu mới<small class="side">Ít nhất 10 ký tự</small><input type="password" name="new" minlength="10" maxlength="128" '
-                     'autocomplete="new-password" required></label>'
-                     '<label>Nhập lại mật khẩu mới<input type="password" name="again" minlength="10" maxlength="128" '
-                     'autocomplete="new-password" required></label><button class="btn primary">Đổi mật khẩu</button></form>')
+            form += ('<p class="muted" style="margin-top:16px">Quên mật khẩu: đổi REVIEW_PASSWORD trong file .env trên máy chủ sang giá trị khác rồi chạy '
+                     '<code>docker compose up -d app</code>. Mật khẩu đặt ở đây sẽ bị bỏ, dùng mật khẩu mới trong .env.</p>')
         return "Tài khoản", f'<div class="cols even">{card("Đổi mật khẩu", form)}{card("Thông tin", info)}</div>', False
 
     def users(self):
@@ -1435,7 +1438,7 @@ class Portal:
             elif a["must_change"]:
                 note += '<small class="late">Chưa đổi mật khẩu tạm</small>'
             if a["id"] == ROOT_ID:
-                note = "<small>Quản lý bằng file .env</small>"
+                note += "<small>Quản trị viên gốc, không khóa được</small>"
             elif a["id"] == self.access.user["id"]:
                 note += "<small>Tài khoản của bạn</small>"
             else:

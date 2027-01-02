@@ -9,6 +9,7 @@ import urllib.parse
 
 from test_system import Base, now, Config, Rejected, Service
 from autopost import perms
+from autopost.auth import Auth
 
 TEMP, SECRET = "tam-thoi-123", "mat-khau-rieng-9"
 
@@ -416,9 +417,41 @@ class AccountTest(PermissionBase):
         for target in (1, uid, 999):
             for action, data in (("role", {"role": "user"}), ("lock", {}), ("password", {"password": "x" * 12})):
                 self.do("lan", f"/portal/users/{target}/{action}", data)
-        self.do("admin", "/portal/account/password", {"old": "p" * 12, "new": SECRET, "again": SECRET})
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.login()[0], 303)
+
+    def test_tc50_root_changes_password_on_the_web(self):
+        for old, new, again in (("sai", SECRET, SECRET), ("p" * 12, "ngan", "ngan"), ("p" * 12, SECRET, "khac-nhau-123")):
+            self.do("admin", "/portal/account/password", {"old": old, "new": new, "again": again})
+            self.assertEqual(self.account("admin")["password"], "")
+        other = self.login()[1]["Set-Cookie"].split(";")[0]
+        self.do("admin", "/portal/account/password", {"old": "p" * 12, "new": SECRET, "again": SECRET})
+        self.assertEqual(self.said("admin"), "Đã đổi mật khẩu")
+        self.cookies["thiet-bi-khac"] = other
+        self.assertEqual(self.req("thiet-bi-khac", "GET", "/portal")[0], 303)
+        self.assertEqual(self.login()[0], 401)
+        self.assertEqual(self.login(password=SECRET)[0], 303)
+        again = Auth(Service(self.cfg).db, self.cfg)  # khởi động lại, .env không đổi
+        self.assertIsNone(again.login("admin", "p" * 12))
+        self.assertTrue(again.login("admin", SECRET))
+        # Đổi lần nữa, lần này mật khẩu cũ là mật khẩu trên web.
+        self.do("admin", "/portal/account/password", {"old": SECRET, "new": TEMP, "again": TEMP})
+        self.assertEqual(self.login(password=TEMP)[0], 303)
+
+    def test_tc51_forgotten_root_password_recovers_from_env(self):
+        self.do("admin", "/portal/account/password", {"old": "p" * 12, "new": SECRET, "again": SECRET})
+        for env in ("gia-tri-moi-1", "p" * 12):  # lần hai: đặt lại giá trị cũ, mật khẩu web không được sống lại
+            self.cfg.review_password = env
+            auth = Auth(Service(self.cfg).db, self.cfg)
+            self.assertIsNone(auth.login("admin", SECRET))
+            self.assertTrue(auth.login("admin", env))
+
+    def test_tc52_menu_entry_is_for_admins(self):
+        self.member()
+        menu = lambda who: self.see(who, "/portal").split("<nav")[1].split("</nav>")[0]
+        self.assertIn("Đổi mật khẩu", menu("admin"))
+        self.assertNotIn("Đổi mật khẩu", menu("lan"))
+        self.assertIn('href="/portal/account"', menu("lan"))
 
     def test_tc46_own_password_change_keeps_this_session_only(self):
         self.member()

@@ -8,6 +8,8 @@ python -m unittest discover -s tests -v
 
 Kết quả: **114/114 đạt** (33 test phân quyền mới, 81 test cũ) trên Linux, Python 3.13. BA, dev và tester đều do cùng một trợ lý AI thực hiện, nên đây không phải kiểm thử độc lập.
 
+Bổ sung đổi mật khẩu quản trị viên gốc (TC50-TC52): cả bộ 174/174 test đạt.
+
 ## Tính năng nghiệp vụ
 
 | Mã | Tình huống | Kết quả mong đợi | Quy tắc |
@@ -49,6 +51,9 @@ Kết quả: **114/114 đạt** (33 test phân quyền mới, 81 test cũ) trên
 | TC46 | Tự đổi mật khẩu | Giữ phiên này, đăng xuất thiết bị khác | |
 | TC47 | Sai 10 lần | Chỉ khóa tạm tên đó; tên không có thật phản hồi giống hệt | BR39 |
 | TC48 | 16 lần đoán cùng lúc; đoán qua form đổi mật khẩu | Đúng 10 lần được thử | BR39 |
+| TC50 | Quản trị viên gốc đổi mật khẩu trên web | Mật khẩu cũ hỏng, mật khẩu mới dùng được, còn nguyên sau khởi động lại; nhập sai bị chặn | BR42 |
+| TC51 | Quên mật khẩu gốc, đổi `REVIEW_PASSWORD` rồi khởi động lại | Vào được bằng giá trị mới; đổi lại giá trị cũ thì mật khẩu trên web không sống lại | BR42 |
+| TC52 | Mục "Đổi mật khẩu" trong nhóm Quản trị | Chỉ quản trị viên thấy; người dùng vẫn đổi ở menu tên mình | BR42 |
 | TC49 | Đọc database, trang quản trị | Không có mật khẩu dạng chữ | |
 
 ## Tính năng hệ thống: dữ liệu và vận hành

@@ -422,7 +422,7 @@ class PortalTest(Base):
             for href in re.findall(r'href="(/portal[^"#?]*)', page):
                 self.assertTrue(routes.fullmatch(href), f"{path}: {href}")
             for action in re.findall(r'method="post" action="([^"]+)"', page):
-                self.assertTrue(posts.fullmatch(action), f"{path}: {action}")
+                self.assertTrue(action == "/portal/account/password" or posts.fullmatch(action), f"{path}: {action}")
     # --- chọn giọng đọc ---
 
     def test_voice_library_lists_vietnamese_with_preview(self):

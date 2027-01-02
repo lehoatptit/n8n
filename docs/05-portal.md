@@ -87,7 +87,7 @@ Sau khi duyệt, trạng thái hiển thị suy ra từ các bài đăng, theo t
 - Việc gọi Claude chuyển từ n8n vào ứng dụng, để khóa, mô hình và phong cách sửa được trên portal và kiểm thử được. n8n giữ vai trò hẹn giờ.
 - Ứng dụng gọi API bằng HTTP của thư viện chuẩn (không dùng SDK) để không thêm phụ thuộc, giống các dịch vụ khác trong dự án.
 - `/review` và `/setup` chuyển hướng sang `/portal`, tránh hai giao diện song song.
-- Đăng nhập bằng trang `/portal/login` (quản trị viên gốc `admin`, mật khẩu `REVIEW_PASSWORD`; tài khoản khác tạo tại `/portal/users`, xem [tài liệu 07](07-phan-quyen.md)). Phiên cookie HttpOnly, hết hạn sau 7 ngày, đăng xuất được, đổi mật khẩu là mất phiên cũ. Sai 10 lần trong 5 phút thì tạm khóa 5 phút (tính riêng từng tên đăng nhập).
+- Đăng nhập bằng trang `/portal/login` (quản trị viên gốc `admin`, mật khẩu ban đầu `REVIEW_PASSWORD`, đổi được trên web; tài khoản khác tạo tại `/portal/users`, xem [tài liệu 07](07-phan-quyen.md)). Phiên cookie HttpOnly, hết hạn sau 7 ngày, đăng xuất được, đổi mật khẩu là mất phiên cũ. Sai 10 lần trong 5 phút thì tạm khóa 5 phút (tính riêng từng tên đăng nhập).
 - Kiểu dáng, script và font (Be Vietnam Pro, giấy phép OFL) nằm trong `app/autopost/static/`, phục vụ tại `/portal/static/` và không cần đăng nhập. Trang không tải gì từ bên ngoài, trừ đoạn nghe thử giọng của ElevenLabs.
 - Ảnh đại diện video và ảnh nền tạo bằng FFmpeg ở lần xem đầu, lưu trong `data/thumbs`, kiểm tra quyền như trang chi tiết. Xóa thư mục này lúc nào cũng được.
 - Câu lỗi tiếng Việt nằm một chỗ ở `app/autopost/explain.py`.

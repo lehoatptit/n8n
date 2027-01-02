@@ -52,6 +52,12 @@ class Auth:
         self.fails = {}  # tên đăng nhập -> các lần sai gần đây
         self.lock = threading.Lock()
         self.hashing = threading.Lock()  # scrypt tốn RAM: tính lần lượt
+        # Cách vào lại khi quên mật khẩu gốc: đổi REVIEW_PASSWORD trong .env rồi khởi động lại,
+        # mật khẩu đặt trên web bị bỏ. kv 'root_env' là dấu vết của REVIEW_PASSWORD lúc đặt.
+        mark = db.one("select value from kv where key='root_env'") if db else None
+        if mark and not matches(cfg.review_password, mark["value"]):
+            db.update("account", ROOT_ID, password="")
+            db.run("delete from kv where key='root_env'")
 
     # --- phiên ---
 
@@ -71,7 +77,7 @@ class Auth:
             self.fails.setdefault(name, []).append(now())
         if len(password) > 1000:
             return False
-        if account and account["id"] == ROOT_ID:
+        if account and account["id"] == ROOT_ID and not account["password"]:  # chưa đổi trên web
             ok = bool(self.cfg.review_password) and hmac.compare_digest(password.encode(),
                                                                         self.cfg.review_password.encode())
         else:
@@ -148,7 +154,7 @@ class Auth:
         if not account:
             raise Rejected("không tìm thấy tài khoản")
         if account_id == ROOT_ID:
-            raise Rejected("quản trị viên gốc chỉ đổi được trong file .env trên máy chủ")
+            raise Rejected("không sửa được quản trị viên gốc ở đây")
         if account_id == actor["id"]:
             raise Rejected("không tự khóa, đổi vai trò hay đặt lại mật khẩu của chính mình ở đây")
         return account
@@ -179,8 +185,6 @@ class Auth:
         return account["username"]
 
     def change_password(self, account, headers, old, new, again):
-        if account["id"] == ROOT_ID:
-            raise Rejected("mật khẩu quản trị viên gốc đổi bằng REVIEW_PASSWORD trong .env")
         try:
             if not self._verify(account["username"], account, old):
                 raise Rejected("mật khẩu hiện tại không đúng")
@@ -193,6 +197,9 @@ class Auth:
             raise Rejected("mật khẩu mới phải khác mật khẩu cũ")
         with self.hashing:
             hashed = hash_password(new)
+            mark = hash_password(self.cfg.review_password) if account["id"] == ROOT_ID else ""
+        if mark:  # ghi trước mật khẩu, để không bao giờ có mật khẩu gốc mà thiếu đường vào lại
+            self.db.run("insert or replace into kv(key,value) values('root_env',?)", mark)
         self.db.update("account", account["id"], password=hashed, must_change=0)
         # Giữ phiên đang dùng, đăng xuất các thiết bị khác.
         self.db.run("delete from session where user_id=? and id<>?", account["id"], self._key(self.token(headers)))

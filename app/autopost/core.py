@@ -150,7 +150,7 @@ class DB:
             for table, column, kind in COLUMNS:
                 if column not in {r["name"] for r in c.execute(f"pragma table_info({table})")}:
                     c.execute(f"alter table {table} add column {column} {kind}")
-            # Quản trị viên gốc: mật khẩu là REVIEW_PASSWORD trong .env, không lưu ở đây.
+            # Quản trị viên gốc: chưa đổi trên web thì mật khẩu trống, dùng REVIEW_PASSWORD trong .env.
             c.execute("insert or ignore into account(id,username,name,role,password,must_change,created_at) "
                       "values(?,'admin','Quản trị viên gốc','admin','',0,?)", (ROOT_ID, now()))
 
