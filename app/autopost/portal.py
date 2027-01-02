@@ -821,20 +821,29 @@ class Portal:
 
     # --- Thử khớp miệng ---
 
-    def lipsync_page(self):
+    def lipsync_page(self, sound=""):
         self.heading, self.sub = "Thử khớp miệng", "So hai cách trên cùng một giọng đọc, chọn cách khớp tiếng Việt tốt hơn"
-        rows = self.service.trial.rows()
-        voice = next((r for r in rows if r["kind"] == "voice"), None)
-        runs = [r for r in rows if r["kind"] != "voice"]
+        runs, sounds, chosen = self.service.trial.rows(), self.service.trial.sounds(), self.service.trial.chosen()
+        voice = next((r for r in sounds if str(r["id"]) == sound), sounds[0] if sounds else None)
         busy = {r["kind"] for r in runs if r["status"] in ("sending", "running")}
         text = voice["text"] if voice else ("Xin chào các bạn. Hôm nay mình chia sẻ ba mẹo nhỏ giúp tiết kiệm điện trong mùa hè, "
                                             "nhớ xem đến cuối nhé.")
-        left = card("1. Tạo giọng đọc", '<form method="post" action="/portal/lipsync/voice"><label>Câu đọc thử'
-                    f'<small class="side">Giọng trong Cấu hình</small><textarea name="text" rows="3" maxlength="{trial.MAX_TEXT}" required>{esc(text)}'
-                    f'</textarea></label><button class="btn{"" if voice else " primary"}">{icon("mic")}{"Tạo giọng khác" if voice else "Tạo giọng đọc"}</button></form>')
+        if not self.cfg.tts_key:
+            left = card("1. Tạo giọng đọc", empty("Chưa có khóa ElevenLabs.", "/portal/settings#tts", "Mở Cấu hình"))
+        else:
+            name = (chosen["name"] or f"Mã {chosen['id']}") if chosen else "Chưa chọn giọng"
+            left = card("1. Tạo giọng đọc", f'<div class="pick-voice"><div id="trial-voice">{self.play(chosen["preview"] if chosen else "", name)}'
+                        f'<div><small>Giọng đọc thử</small><b>{esc(name)}</b></div></div><a class="btn" href="/portal/voices?for=trial" data-picker="trial-voice">{icon("mic")}Chọn giọng</a></div>'
+                        '<form method="post" action="/portal/lipsync/voice"><label>Câu đọc thử<small class="side">Tốn credit ElevenLabs</small>'
+                        f'<textarea name="text" rows="3" maxlength="{trial.MAX_TEXT}" required>{esc(text)}</textarea></label>'
+                        f'<button class="btn{"" if voice else " primary"}">{icon("mic")}Tạo giọng đọc</button></form>')
         if voice:
-            left += card("Giọng đang dùng", f'<audio controls preload="metadata" src="/media/{esc(voice["file"])}"></audio>'
-                         f'<p class="caption">{esc(voice["text"])}</p>', aside=f'<small>{voice["seconds"]:.1f} giây</small>'.replace(".", ","))
+            others = "".join(f'<li><a href="/portal/lipsync?voice={r["id"]}">{esc(r["prompt"] or "Giọng cũ")}</a><small>{esc(r["text"][:70])}</small></li>'
+                             for r in sounds if r["id"] != voice["id"])
+            left += card("File giọng đang dùng", f'<audio controls preload="metadata" src="/media/{esc(voice["file"])}"></audio>'
+                         f'<p class="caption"><b>{esc(voice["prompt"] or "Giọng cũ")}</b>: {esc(voice["text"])}</p>'
+                         + (f'<details class="sounds"><summary>Dùng lại file giọng trước</summary><ul>{others}</ul></details>' if others else ""),
+                         aside=f'<small>{voice["seconds"]:.1f} giây</small>'.replace(".", ","))
             right = (card("2. MUSE tự khớp", self.trial_muse(voice, runs, busy))
                      + card("3. LatentSync sửa clip có sẵn", self.trial_latentsync(voice, busy)))
         else:
@@ -848,7 +857,7 @@ class Portal:
 
     def trial_form(self, kind, voice, busy, fields, label):
         cost, running = usd(trial.price(kind, voice)), kind in busy
-        return (f'<form method="post" action="/portal/lipsync/{kind}" data-confirm="Gửi lệnh {trial.NAMES[kind]}? Phí khoảng {cost} USD.">'
+        return (f'<form method="post" action="/portal/lipsync/{kind}" data-confirm="Gửi lệnh {trial.NAMES[kind]} với file giọng {esc(voice["prompt"] or "đang dùng")}? Phí khoảng {cost} USD.">'
                 f'<input type="hidden" name="voice" value="{voice["id"]}">{fields}<div class="row pay"><div class="grow"><strong>{cost} USD</strong>'
                 f'<small>Phí ước tính</small></div><button class="btn primary"{" disabled" if running else ""}>{"Đang chạy" if running else label}</button></div></form>')
 
@@ -881,7 +890,7 @@ class Portal:
             body = '<p class="muted">Thường mất vài phút. Trang tự cập nhật.</p>'
         remove = "" if label == "Đang chạy" else button("/portal/lipsync/delete", "Xóa", "sm danger", "Xóa bản thử này?",
                                                         f'<input type="hidden" name="id" value="{r["id"]}">')
-        return card(trial.NAMES[r["kind"]], f'{body}<p class="caption">{esc(r["prompt"])}</p><div class="row"><small class="grow">{self.when(r["created_at"])}</small>{remove}</div>',
+        return card(trial.NAMES[r["kind"]], f'{body}<p class="caption">Giọng {esc(r["voice_name"] or "cũ")}: {esc(r["text"])}</p><p class="caption">{esc(r["prompt"])}</p><div class="row"><small class="grow">{self.when(r["created_at"])}</small>{remove}</div>',
                     aside=dot(label, tone))
 
     def job_actions(self, j, content_id):
@@ -1017,7 +1026,12 @@ class Portal:
         digest = hashlib.sha512(seed.encode()).digest()
         return f'<span class="wave" aria-hidden="true">{"".join(f"<i style=height:{20 + digest[i % 64] % 80}%></i>" for i in range(n))}</span>'
 
-    def voice_list(self, tab="", page="", gender="", q="", region=""):
+    def play(self, url, name):
+        return (f'<button type="button" class="play" data-src="{esc(url)}" aria-label="Nghe thử {esc(name)}">{icon("play")}{icon("pause")}</button>'
+                if url else f'<span class="play off" title="Không có đoạn nghe thử">{icon("mute")}</span>')
+
+    def voice_list(self, tab="", page="", gender="", q="", region="", purpose=""):
+        """purpose='trial': chọn giọng cho trang Thử khớp miệng, không đổi giọng của video mới."""
         cfg = self.cfg
         if not cfg.tts_key:
             return "Giọng đọc", empty("Nhập ElevenLabs API key trong Cấu hình trước.",
@@ -1026,7 +1040,8 @@ class Portal:
         page = int(page) if page.isdigit() and len(page) < 4 else 0
         gender = gender if gender in voices.GENDERS else ""
         region = region if region in voices.REGIONS else ""
-        state = {"tab": tab, "gender": gender, "region": region, "q": q}
+        purpose = "trial" if purpose == "trial" else ""
+        state = {"for": purpose, "tab": tab, "gender": gender, "region": region, "q": q}
 
         def to(**change):
             return "/portal/voices" + (f"?{esc(query)}" if (query := urlencode({k: v for k, v in {**state, **change}.items() if v})) else "")
@@ -1038,12 +1053,10 @@ class Portal:
         hidden = "".join(f'<input type="hidden" name="{k}" value="{v}">' for k, v in state.items() if k != "q" and v)
         search = (f'<form method="get" action="/portal/voices" class="search">{hidden}{icon("search")}'
                   f'<input type="search" name="q" value="{esc(q)}" placeholder="Tìm tên giọng" aria-label="Tìm tên giọng"></form>')
-        using = voices.current(cfg, self.db)
-        play = lambda url, name: (f'<button type="button" class="play" data-src="{esc(url)}" aria-label="Nghe thử {esc(name)}">{icon("play")}{icon("pause")}</button>'
-                                  if url else f'<span class="play off" title="Không có đoạn nghe thử">{icon("mute")}</span>')
+        using, play = self.service.trial.chosen() if purpose else voices.current(cfg, self.db), self.play
         if using:
             name = using["name"] or f"Mã {using['id']}"
-            head = (f'<div class="using">{play(using["preview"], name)}<div><small>Đang dùng cho video mới</small><b>{esc(name)}</b></div>{self.wave(using["id"], 90)}<time></time></div>')
+            head = (f'<div class="using">{play(using["preview"], name)}<div><small>{"Đang dùng để đọc thử" if purpose else "Đang dùng cho video mới"}</small><b>{esc(name)}</b></div>{self.wave(using["id"], 90)}<time></time></div>')
         else:
             head = f'<div class="using"><span class="play off">{icon("mic")}</span><div><small>Chưa chọn giọng đọc</small><b>Chọn một giọng bên dưới</b></div></div>'
         head += f'<div class="filters"><div class="row grow">{filters}</div>{search}</div>'
@@ -1060,8 +1073,8 @@ class Portal:
             where = ", ".join(filter(None, (voices.GENDERS.get(v["gender"], ""), voices.REGIONS[v["region"]][0].lower() if v["region"] else "")))
             paid = f'<span class="paid">{dot("cần gói trả phí", "warn")}</span>' if v["free"] is False else ""
             owner = "" if v["added"] else v["owner"]
-            choose = (dot("Đang dùng", "ok") if v["id"] == cfg.tts_voice else button(
-                "/portal/voices/choose", "Dùng giọng này", "sm", "",
+            choose = (dot("Đang dùng", "ok") if using and v["id"] == using["id"] else button(
+                "/portal/lipsync/choose" if purpose else "/portal/voices/choose", "Dùng giọng này", "sm", "",
                 "".join(f'<input type="hidden" name="{k}" value="{esc(x)}">' for k, x in
                         (("voice", v["id"]), ("owner", owner), ("name", v["name"]), ("preview", v["preview"])))))
             rows += (f'<li>{play(v["preview"], v["name"])}<div class="who"><b>{esc(v["name"])}</b><small>{where}</small></div>'

@@ -158,7 +158,7 @@ class Fake:
         elif path.startswith("/v1/models/"):
             key, data = "ai_model", {"id": path.rsplit("/", 1)[1]}
         elif "text-to-speech" in path:
-            key = "tts"
+            key, self.tts_path = "tts", path
         elif path.endswith("/sendMessage"):
             key = "telegram"
             self.messages.append(json.loads(body)["text"])

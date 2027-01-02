@@ -5,6 +5,7 @@ import shutil
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -62,7 +63,7 @@ class TrialTest(SystemCase):
         self.assertEqual(self.post("/portal/lipsync/voice", {"text": "Xin chào các bạn"}), 303)
         clip, voice = self.clip(), self.row(1)
         page = self.view("/portal/lipsync")
-        self.assertIn('data-confirm="Gửi lệnh MUSE tự khớp? Phí khoảng 0,32 USD."', page)  # giọng 2 giây, tối thiểu 4 giây
+        self.assertIn('data-confirm="Gửi lệnh MUSE tự khớp với file giọng Mã v? Phí khoảng 0,32 USD."', page)  # giọng 2 giây, tối thiểu 4 giây
         self.assertIn("Phí khoảng 0,20 USD.", page)
         self.post("/portal/lipsync/muse", {"voice": 1, "prompt": "Cô gái <b>nói</b>"})
         self.post("/portal/lipsync/latentsync", {"voice": 1, "clip": clip})
@@ -83,6 +84,51 @@ class TrialTest(SystemCase):
         # Bản thử không thành nội dung, không dùng hạn mức MUSE của video thật.
         self.assertEqual(self.svc.db.one("select count(*) n from content")["n"], 1)
         self.assertEqual(self.svc.db.one("select count(*) n from muse")["n"], 0)
+
+    def test_pick_voice_only_for_trials(self):
+        live = self.cfg.tts_voice
+        page = self.view("/portal/voices?for=trial&gender=female")
+        self.assertIn('action="/portal/lipsync/choose"', page)
+        self.assertNotIn('action="/portal/voices/choose"', page)
+        self.assertIn("for=trial", page.split("Giọng của tôi")[0])  # bộ lọc giữ nguyên mục đích
+        pick = {"voice": "lib1", "owner": "own1", "name": "Bảo <b>Yến", "preview": "javascript:alert(1)"}
+        self.assertEqual(self.post("/portal/lipsync/choose", pick), 303)
+        self.assertEqual((self.cfg.tts_voice, self.fake.count("voice_add")), (live, 1))
+        self.assertEqual(self.trial.chosen(), {"id": "added1", "name": "Bảo <b>Yến", "preview": ""})
+        self.post("/portal/lipsync/voice", {"text": "Xin chào"})
+        self.assertEqual(self.fake.tts_path, "/v1/text-to-speech/added1")
+        page = self.view("/portal/lipsync")
+        self.assertIn("Bảo &lt;b&gt;Yến", page)
+        self.assertNotIn("<b>Yến", page)
+        self.fake.faults["voice_add"] = 403
+        self.post("/portal/lipsync/choose", {**pick, "voice": "lib9"})
+        self.post("/portal/lipsync/choose", {"voice": "../x"})
+        self.assertEqual(self.trial.chosen()["id"], "added1")
+        self.assertIn('action="/portal/voices/choose"', self.view("/portal/voices"))
+
+    def test_results_keep_their_voice_and_old_file_reusable(self):
+        first = self.trial.voice("Câu một")
+        self.trial.choose("mine1", name="Giọng tôi")
+        second = self.trial.voice("Câu hai")
+        self.assertIn(f'name="voice" value="{second}"', self.view("/portal/lipsync"))
+        page = self.view(f"/portal/lipsync?voice={first}")
+        self.assertIn(f'name="voice" value="{first}"', page)
+        self.assertIn("Giọng tôi", page)
+        self.view("/portal/lipsync?voice=abc")
+        self.trial.order("muse", first, "x")
+        self.assertIn("Giọng Mã v: Câu một", self.view("/portal/lipsync"))
+
+    def test_no_charge_when_files_unreachable(self):
+        voice = self.trial.voice("Xin chào")
+        self.cfg.public_url = "http://127.0.0.1"
+        self.post("/portal/lipsync/muse", {"voice": voice, "prompt": "x"})
+        self.assertFalse(self.trial.rows())
+
+    def test_voice_cap(self):
+        self.trial.voice("Xin chào")
+        with mock.patch("autopost.trial.MAX_VOICES", 1):
+            self.post("/portal/lipsync/voice", {"text": "Lần hai"})
+        self.assertEqual(self.fake.count("tts"), 1)
 
     def test_voice_file_is_public_mp3(self):
         name = self.row(self.trial.voice("Xin chào"))["file"]
@@ -175,7 +221,7 @@ class TrialTest(SystemCase):
     def test_voice_failure_leaves_nothing(self):
         self.fake.faults["tts"] = 500
         self.post("/portal/lipsync/voice", {"text": "Xin chào"})
-        self.assertFalse(self.trial.rows())
+        self.assertFalse(self.trial.sounds())
         self.assertFalse(list((self.dir / "media").glob("trial-*")))
 
     def test_delete(self):

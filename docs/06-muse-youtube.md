@@ -43,6 +43,14 @@ Nhánh "nhân vật nói, khớp miệng" chưa có trong ứng dụng. Trước
 **Thử khớp miệng** (chỉ quản trị viên thấy, sau khi nhập `FAL_KEY` trong Cấu hình → Khớp miệng): tạo một giọng đọc, chạy hai cách,
 xem kết quả cạnh nhau. Tối đa 10 lần thử trong 24 giờ, không tính vào hạn mức video. Kết quả về theo nhịp 1 phút của n8n.
 
+| Mã | Quy tắc |
+|---|---|
+| BR74 | Giọng chọn ở trang này chỉ để đọc thử, không đổi giọng của video mới |
+| BR75 | Mỗi kết quả ghi rõ giọng và câu đọc; dùng lại được file giọng trước để so hai cách trên cùng một giọng |
+| BR76 | Hộp xác nhận phí ghi tên giọng của file sẽ gửi |
+| BR77 | Đọc thử tối đa 30 lần trong 24 giờ vì tốn credit ElevenLabs |
+| BR78 | `PUBLIC_URL` không phải https thì không gửi lệnh tính phí |
+
 Cũng có thể thử bằng dòng lệnh với `tools/thu_khop_mieng.py` (chỉ cần Python 3, không cần cài thêm gì). Nên dùng **cùng một file giọng dưới 29 giây** cho cả hai cách.
 
 | Cách | Lệnh | Phí mỗi lần |

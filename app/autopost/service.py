@@ -611,8 +611,8 @@ class Service:
         video.thumb_path(self.cfg, "a-" + name).unlink(missing_ok=True)
         self.log(f"Xóa ảnh nền: {name}")
 
-    def choose_voice(self, voice_id, owner="", name="", preview=""):
-        """Chọn giọng đọc; giọng thư viện được thêm vào tài khoản trước."""
+    def own_voice(self, voice_id, owner="", name=""):
+        """Mã giọng dùng được để đọc; giọng thư viện được thêm vào tài khoản trước."""
         if not self.cfg.tts_key:
             raise Rejected("chưa nhập ElevenLabs API key")
         if not voices.ID.fullmatch(voice_id) or (owner and not voices.ID.fullmatch(owner)):
@@ -624,6 +624,11 @@ class Service:
                 self.log(f"Không thêm được giọng: {exc}", level="error")
                 raise Rejected("ElevenLabs không cho thêm giọng này (giọng thư viện thường cần gói trả phí). "
                                f"Chi tiết ở Nhật ký") from None
+        return voice_id
+
+    def choose_voice(self, voice_id, owner="", name="", preview=""):
+        """Chọn giọng đọc cho video mới."""
+        voice_id = self.own_voice(voice_id, owner, name)
         if settings.save(self, {"TTS_VOICE_ID": voice_id}):
             raise Rejected("mã giọng không đúng định dạng")
         if name:
