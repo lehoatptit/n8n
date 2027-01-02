@@ -12,7 +12,7 @@ Nhiều người cùng làm video trên một bộ kênh Facebook, Instagram, Ti
 | Người dùng | Người làm nội dung | Tạo và sửa nội dung **của mình**, gửi duyệt, theo dõi kết quả |
 | Hệ thống (n8n) | Máy hẹn giờ | Gọi `/api` bằng token, không đăng nhập web |
 
-**Quản trị viên gốc** là tài khoản `admin` với mật khẩu `REVIEW_PASSWORD` trong `.env`. Không khóa, không hạ quyền, không đổi mật khẩu trên web được, nên hệ thống luôn còn ít nhất một quản trị viên.
+**Quản trị viên gốc** là tài khoản `admin` với mật khẩu `REVIEW_PASSWORD` trong `.env`. Không khóa, không hạ quyền được, nên hệ thống luôn còn ít nhất một quản trị viên. Mật khẩu đổi được trên web, xem BR42.
 
 ## 2. Luồng nghiệp vụ
 
@@ -95,11 +95,12 @@ Ba quyền cuối bị khóa cứng: bật cho người dùng là cho họ thay 
 | BR34 | Tài khoản mới hoặc vừa đặt lại mật khẩu phải đổi mật khẩu trước khi dùng chức năng khác |
 | BR35 | Khóa tài khoản, đặt lại mật khẩu: mọi phiên của tài khoản đó mất ngay |
 | BR36 | Đổi vai trò, đổi ma trận: áp dụng từ yêu cầu kế tiếp, không cần đăng nhập lại |
-| BR37 | Không ai tự khóa hoặc tự đổi vai trò của mình; không ai sửa được quản trị viên gốc trên web |
+| BR37 | Không ai tự khóa hoặc tự đổi vai trò của mình; không ai khóa, hạ quyền hay đặt lại mật khẩu quản trị viên gốc trên web |
 | BR38 | Tên đăng nhập 3-32 ký tự `a-z 0-9 . _ -`, không trùng, không phân biệt hoa thường. Mật khẩu 10-128 ký tự |
 | BR39 | Sai mật khẩu 10 lần trong 5 phút thì khóa tạm **riêng tên đăng nhập đó** 5 phút |
 | BR40 | Nhật ký ghi ai làm. Việc hẹn giờ và chạy nền ghi là "hệ thống" |
 | BR41 | Hạn mức AI, MUSE và đăng bài tính chung cả hệ thống, không chia theo người |
+| BR42 | Quản trị viên gốc tự đổi mật khẩu tại menu **Quản trị → Đổi mật khẩu**; từ đó `REVIEW_PASSWORD` không đăng nhập được nữa. Quên thì đổi `REVIEW_PASSWORD` trong `.env` sang giá trị **khác** rồi chạy `docker compose up -d app`: mật khẩu trên web bị bỏ, mọi người đăng nhập lại |
 
 ## 5. Tiêu chí nghiệm thu
 

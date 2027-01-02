@@ -30,7 +30,8 @@ PROGRESS = {"scripting": 30, "rendering": 65, "rendering_import": 50, "muse_wait
 NAV = [("", [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("muse", "Video MUSE", "spark"),
              ("videos", "Video", "film"), ("schedule", "Lịch đăng", "calendar")]),
        ("Tư liệu", [("assets", "Ảnh nền", "image"), ("voices", "Giọng đọc", "mic")]),
-       ("Quản trị", [("settings", "Cấu hình", "gear"), ("logs", "Nhật ký", "list"), ("users", "Thành viên", "users")])]
+       ("Quản trị", [("settings", "Cấu hình", "gear"), ("logs", "Nhật ký", "list"), ("users", "Thành viên", "users"),
+                    ("account", "Đổi mật khẩu", "lock")])]
 TABBAR = [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("videos", "Video", "film"), ("schedule", "Lịch đăng", "calendar")]
 PLATFORMS = ("facebook", "instagram", "tiktok", "youtube")
 NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
@@ -253,7 +254,9 @@ class Portal:
 
         nav = ""
         for group, entries in NAV:
-            links = "".join(item(*entry) for entry in entries if shown(entry[0]))
+            # Người dùng thường đổi mật khẩu trong menu tên mình; mục này chỉ thêm vào nhóm Quản trị.
+            links = "".join(item(*entry) for entry in entries
+                            if shown(entry[0]) and (entry[0] != "account" or self.access.full))
             nav += (f"<h3>{group}</h3>" if group and links else "") + links
         if user:
             nav += (f'<details class="me menu"><summary>{avatar(user["name"], 0)}<span><b>{esc(user["name"])}</b>'
@@ -1162,16 +1165,16 @@ class Portal:
         user = self.access.user
         info = (f'<ul class="lines facts"><li><span>Tên đăng nhập</span><b>{esc(user["username"])}</b></li><li><span>Họ tên</span><b>{esc(user["name"])}</b></li>'
                 f'<li><span>Vai trò</span><b>{perms.ROLES[user["role"]]}</b></li></ul>')
+        form = (f'<div class="note">{icon("alert")}<p>Bạn đang dùng mật khẩu tạm. Hãy đổi mật khẩu để bắt đầu.</p></div>' if user["must_change"] else "")
+        form += ('<form method="post" action="/portal/account/password">'
+                 '<label>Mật khẩu hiện tại<input type="password" name="old" autocomplete="current-password" required></label>'
+                 '<label>Mật khẩu mới<small class="side">Ít nhất 10 ký tự</small><input type="password" name="new" minlength="10" maxlength="128" '
+                 'autocomplete="new-password" required></label>'
+                 '<label>Nhập lại mật khẩu mới<input type="password" name="again" minlength="10" maxlength="128" '
+                 'autocomplete="new-password" required></label><button class="btn primary">Đổi mật khẩu</button></form>')
         if user["id"] == ROOT_ID:
-            form = '<p class="muted">Mật khẩu của quản trị viên gốc là REVIEW_PASSWORD trong file .env trên máy chủ.</p>'
-        else:
-            form = (f'<div class="note">{icon("alert")}<p>Bạn đang dùng mật khẩu tạm. Hãy đổi mật khẩu để bắt đầu.</p></div>' if user["must_change"] else "")
-            form += ('<form method="post" action="/portal/account/password">'
-                     '<label>Mật khẩu hiện tại<input type="password" name="old" autocomplete="current-password" required></label>'
-                     '<label>Mật khẩu mới<small class="side">Ít nhất 10 ký tự</small><input type="password" name="new" minlength="10" maxlength="128" '
-                     'autocomplete="new-password" required></label>'
-                     '<label>Nhập lại mật khẩu mới<input type="password" name="again" minlength="10" maxlength="128" '
-                     'autocomplete="new-password" required></label><button class="btn primary">Đổi mật khẩu</button></form>')
+            form += ('<p class="muted" style="margin-top:16px">Quên mật khẩu: đổi REVIEW_PASSWORD trong file .env trên máy chủ sang giá trị khác rồi chạy '
+                     '<code>docker compose up -d app</code>. Mật khẩu đặt ở đây sẽ bị bỏ, dùng mật khẩu mới trong .env.</p>')
         return "Tài khoản", f'<div class="cols even">{card("Đổi mật khẩu", form)}{card("Thông tin", info)}</div>', False
 
     def users(self):
@@ -1188,7 +1191,7 @@ class Portal:
             elif a["must_change"]:
                 note += '<small class="late">Chưa đổi mật khẩu tạm</small>'
             if a["id"] == ROOT_ID:
-                note = "<small>Quản lý bằng file .env</small>"
+                note += "<small>Quản trị viên gốc, không khóa được</small>"
             elif a["id"] == self.access.user["id"]:
                 note += "<small>Tài khoản của bạn</small>"
             else:
