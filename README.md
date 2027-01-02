@@ -14,6 +14,8 @@ AI viết kịch bản, hệ thống tạo giọng đọc và dựng video dọc
 6. [Video MUSE và YouTube](docs/06-muse-youtube.md)
 7. [Phân quyền quản trị viên và người dùng](docs/07-phan-quyen.md)
 8. [Test case phân quyền](docs/08-test-case-phan-quyen.md)
+9. [Đăng ngay và đăng theo lịch](docs/09-dang-ngay-va-len-lich.md)
+10. [Test case đăng bài](docs/10-test-case-dang-bai.md)
 
 ## Thư mục
 

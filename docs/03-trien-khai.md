@@ -77,7 +77,7 @@ Chép đè file nginx sẽ mất phần HTTPS mà certbot đã thêm; khi đó c
 
 ## 4. Cấu hình n8n (một lần)
 
-n8n chỉ hẹn giờ. Nạp credential và workflow bằng một lệnh:
+n8n chỉ hẹn giờ viết kịch bản và lấy video MUSE; lịch đăng bài do ứng dụng tự chạy. Nạp credential và workflow bằng một lệnh:
 
 ```bash
 sh deploy/n8n-setup.sh

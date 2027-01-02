@@ -12,7 +12,7 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 | Ý tưởng | `/portal/ideas` | Thêm (một hoặc nhiều dòng), sửa, xóa, viết và dựng ngay |
 | Video | `/portal/videos` | Lọc theo trạng thái, tải video dựng sẵn lên |
 | Chi tiết | `/portal/video/<id>` | Xem, sửa lời đọc, duyệt, lên lịch, từ chối, xử lý lỗi, quản lý bài đăng |
-| Lịch đăng | `/portal/schedule` | Đăng ngay, đổi giờ, hủy, khôi phục |
+| Lịch đăng | `/portal/schedule` | Đăng ngay, đăng theo lịch, hủy, khôi phục ([chi tiết](09-dang-ngay-va-len-lich.md)) |
 | Ảnh nền | `/portal/assets` | Tải lên, xóa ảnh và clip nền |
 | Cấu hình | `/portal/settings` | Khóa API, tài khoản, phong cách nội dung, hạn mức, kiểm tra kết nối |
 | Giọng đọc | `/portal/voices` (mở được ngay trong Cấu hình) | Nghe thử giọng tiếng Việt, lọc, chọn |
@@ -26,8 +26,8 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 
 1. **Thiết lập lần đầu:** Tổng quan liệt kê việc còn thiếu → Cấu hình → kiểm tra kết nối → tải ảnh nền.
 2. **Sản xuất:** thêm ý tưởng → "Viết & dựng ngay" (hoặc n8n tự chạy) → nhận video chờ duyệt.
-3. **Duyệt:** xem video → sửa lời đọc nếu cần (dựng lại) → chọn nền tảng, caption, giờ → duyệt.
-4. **Đăng:** đến giờ tự đăng; TikTok vào hộp nháp.
+3. **Duyệt:** xem video → sửa lời đọc nếu cần (dựng lại) → chọn nền tảng, caption → duyệt và đăng ngay, hoặc duyệt và đăng theo lịch.
+4. **Đăng:** đăng ngay hoặc đến giờ tự đăng; TikTok vào hộp nháp.
 5. **Xử lý sự cố:** Tổng quan → mở mục lỗi → thử lại, đổi giờ, hủy, hoặc xác nhận đã đăng.
 
 ### Trạng thái thực của nội dung

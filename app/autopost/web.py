@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from . import perms, settings
 from .auth import Auth, Disabled, Locked, login_page, safe_next
-from .core import ACTOR, Config, notify, now
+from .core import ACTOR, Config, notify
 from .perms import Access, Forbidden
 from .portal import Portal
 from .service import Rejected, Service
@@ -20,8 +20,8 @@ from .service import Rejected, Service
 MAX_UPLOAD = 200_000_000
 MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch bản, trang sẽ tự cập nhật",
             "delete": "Đã xóa", "update": "Đã lưu ý tưởng", "retry": "Đang thử lại",
-            "script": "Đang dựng lại video", "approve": "Đã duyệt và lên lịch", "reject": "Đã từ chối",
-            "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng", "voice": "Đã chọn giọng đọc",
+            "script": "Đang dựng lại video", "approve": "Đã duyệt", "reject": "Đã từ chối",
+            "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng", "published": "Đã ghi nhận bài đã đăng", "cancel": "Đã hủy bài đăng", "caption": "Đã lưu caption", "voice": "Đã chọn giọng đọc",
             "muse": "Đã gửi cho MUSE, video sẽ về sau vài phút",
             "account": "Đã cập nhật tài khoản", "created": "Đã tạo tài khoản, hãy gửi mật khẩu tạm cho người dùng",
             "password": "Đã đổi mật khẩu", "permissions": "Đã lưu ma trận phân quyền",
@@ -310,6 +310,7 @@ def make_handler(service: Service):
         def form(self, path, data, perm):
             portal, me = Portal(service, self.access), self.user
             first = {k: v[0] for k, v in data.items()}
+            note = None
             if path == "/portal/settings":
                 errors = settings.save(service, first)
                 if errors:
@@ -385,7 +386,8 @@ def make_handler(service: Service):
                     background(service.render, cid)
                 elif done in ("approve", "platforms"):
                     captions = {p: first.get(f"caption_{p}", "").replace("\r\n", "\n") for p in data.get("platform", [])}
-                    when = portal.parse_when(first.get("when", "")) or now()
+                    when, note = portal.pick_time(first)
+                    note = ("Đã duyệt. " if done == "approve" else "") + note
                     if done == "approve":
                         service.approve(cid, captions, when, first.get("video"))
                     else:
@@ -404,17 +406,28 @@ def make_handler(service: Service):
                 self.visible(job["content_id"], perm)
                 if action == "caption":
                     service.set_caption(job_id, first.get("caption", "").replace("\r\n", "\n"))
+                    done = "caption"
                 elif action == "confirm":
                     service.confirm_inbox(job_id)
+                    done = "published"
                 elif action in ("published", "retry"):
                     service.resolve(job_id, action)
+                    done, note = "published", portal.NOW_NOTE if action == "retry" else None
+                elif action == "now":
+                    service.job_action(job_id, action)
+                    note = portal.NOW_NOTE
+                elif action == "reschedule" or first.get("when"):
+                    when, note = portal.pick_time({**first, "mode": "schedule"})
+                    service.job_action(job_id, action, when)
                 else:
-                    service.job_action(job_id, action, portal.parse_when(first.get("when", "")))
+                    service.job_action(job_id, action)
+                    if action == "cancel":
+                        done = "cancel"
                 content = int(first.get("content") or 0)
                 target = f"/portal/video/{content}" if content else "/portal/schedule"
             else:
                 return self.reply(404, {"error": "not found"})
-            self.toast("ok", MESSAGES[done])
+            self.toast("ok", note or MESSAGES[done])
             self.redirect(target)
 
         def media(self, name):
@@ -456,6 +469,7 @@ def main():
     service.recover()
     for content_id in service.pending_renders():  # dựng dở trước khi khởi động lại
         threading.Thread(target=service.render, args=(content_id,), daemon=True).start()
+    threading.Thread(target=service.clock, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8000), make_handler(service)).serve_forever()
 
 

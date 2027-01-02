@@ -3,6 +3,7 @@ import json
 import os
 import re
 import threading
+import time
 
 from . import ai, muse, settings, video, voices
 from .core import ACTOR, ApiError, Config, DB, notify, now
@@ -29,11 +30,16 @@ def caption_errors(text):
     return None
 
 
+def job_state(job):
+    """Trạng thái để hiện: bài đang được gửi vẫn là 'queued' trong database, chỉ khác ở khóa."""
+    return "working" if job["status"] == "queued" and job["locked_until"] > now() else job["status"]
+
+
 def stage(content, jobs):
     """Trạng thái thực của nội dung: sau khi duyệt thì suy ra từ các bài đăng."""
     if content["status"] != "approved":
         return content["status"]
-    states = {j["status"] for j in jobs}
+    states = {job_state(j) for j in jobs}
     for name, found in (("problem", {"failed", "needs_check"}), ("working", {"working"}),
                         ("scheduled", {"queued"}), ("inbox", {"inbox"}), ("done", {"published"})):
         if states & found:
@@ -68,6 +74,7 @@ class Service:
         self.render_lock = threading.Lock()
         self.tick_lock = threading.Lock()
         self.muse_lock = threading.Lock()
+        self.wake = threading.Event()  # có bài vừa được lệnh đăng ngay
 
     # --- ý tưởng và kịch bản ---
 
@@ -409,6 +416,7 @@ class Service:
             c.executemany(
                 "insert into job(content_id,platform,caption,scheduled_at) values(?,?,?,?)",
                 [(content_id, p, text, scheduled_at) for p, text in captions.items()])
+        self.wake.set()
         self.log("Duyệt: " + ", ".join(captions), content_id)
 
     def reject(self, content_id, reason=""):
@@ -438,6 +446,7 @@ class Service:
                 raise Rejected("nền tảng này đã có bài đăng")
             c.executemany("insert into job(content_id,platform,caption,scheduled_at) values(?,?,?,?)",
                           [(content_id, p, text, scheduled_at) for p, text in captions.items()])
+        self.wake.set()
         self.log("Đăng thêm: " + ", ".join(captions), content_id)
 
     def check_captions(self, captions):
@@ -480,12 +489,16 @@ class Service:
             done = self.db.run("update job set scheduled_at=?, next_at=0, error=null where id=? "
                                f"and status='queued' and {idle}", when, job_id, now())
         elif action == "restore":
-            done = self.db.run("update job set status='queued', next_at=0, attempts=0, error=null "
-                               "where id=? and status='cancelled'", job_id)
+            when = job["scheduled_at"] if when is None else when
+            if job["status"] == "cancelled" and when < now() - 60:  # không để khôi phục biến thành đăng ngay
+                raise Rejected("giờ đăng cũ đã qua, hãy chọn giờ mới")
+            done = self.db.run("update job set status='queued', scheduled_at=?, next_at=0, attempts=0, error=null "
+                               "where id=? and status='cancelled'", when, job_id)
         else:
             raise Rejected("thao tác không hợp lệ")
         if not done:
             raise Rejected("bài đang được xử lý hoặc đã đăng, không thao tác được")
+        self.wake.set()
         self.log(f"{job['platform']}: {action}", job["content_id"])
 
     def back_to_review(self, content_id):
@@ -557,22 +570,34 @@ class Service:
         if action == "published":
             self.db.update("job", job_id, status="published", done_at=now(), error=None)
         elif action == "retry":
-            self.db.update("job", job_id, status="queued", platform_ref=None, publish_sent=0,
+            self.db.update("job", job_id, status="queued", platform_ref=None, publish_sent=0, scheduled_at=now(),
                            attempts=0, next_at=0, started_at=None, error=None)
+            self.wake.set()
         else:
             raise Rejected("thao tác không hợp lệ")
         self.log(f"{job['platform']}: người dùng chọn {action}", job["content_id"])
 
     # --- đăng ---
 
-    def tick(self):
+    def clock(self, every=10, stop=None):
+        """Bộ hẹn giờ trong ứng dụng: bài đến giờ hoặc được lệnh đăng ngay là đăng, không đợi n8n."""
+        while not (stop and stop.is_set()):
+            self.wake.wait(every)
+            self.wake.clear()
+            try:
+                self.tick(n8n=False)
+            except Exception as exc:  # bộ hẹn giờ không được chết
+                print("Bộ hẹn giờ lỗi:", type(exc).__name__, exc, flush=True)
+                time.sleep(1)
+
+    def tick(self, n8n=True):
         """Đẩy mọi job đến hạn đi một bước."""
+        if n8n:  # Trang tổng quan dùng mốc này để biết n8n còn gọi đều.
+            self.db.run("insert or replace into kv(key,value) values('last_tick',?)", str(now()))
         if not self.tick_lock.acquire(blocking=False):
             return {"busy": True}
         try:
             t = now()
-            # Trang tổng quan dùng mốc này để biết n8n còn gọi đều.
-            self.db.run("insert or replace into kv(key,value) values('last_tick',?)", str(t))
             due = self.db.all(
                 "select id from job where status in ('queued','working') and scheduled_at<=? "
                 "and next_at<=? and locked_until<=? order by scheduled_at, id limit 10", t, t, t)

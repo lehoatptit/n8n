@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from . import muse, perms, settings, video, voices
 from .core import ROOT_ID, ApiError, now
-from .service import stage
+from .service import Rejected, job_state, stage
 from .theme import ICONS, SHELL
 
 STATUS = {"idea": "Ý tưởng", "scripting": "AI đang viết", "rendering": "Đang dựng", "rendering_import": "Đang nhập",
@@ -50,6 +50,12 @@ def chip(platform):
     return f'<span class="pf {esc(platform)}">{NAMES.get(platform, esc(platform))}</span>'
 
 
+def moving(job):
+    """Bài đang đăng hoặc sắp đến giờ: trang phải tự cập nhật."""
+    soon = now() + 120
+    return job_state(job) == "working" or (job["status"] == "queued" and max(job["scheduled_at"], job["next_at"]) <= soon)
+
+
 def button(action, label, cls="", confirm="", extra=""):
     ask = f' data-confirm="{esc(confirm)}"' if confirm else ""
     return (f'<form method="post" action="{action}" class="inline"{ask}>{extra}'
@@ -77,6 +83,8 @@ def stepper(state, has_script):
 
 
 class Portal:
+    NOW_NOTE = "Đang đăng ngay, kết quả sẽ hiện trên trang này"
+
     def __init__(self, service, access=None):
         self.access = access or perms.Access(service.db)
         self.service, self.db, self.cfg = service, service.db, service.cfg
@@ -87,6 +95,24 @@ class Portal:
 
     def parse_when(self, text):
         return datetime.fromisoformat(text).replace(tzinfo=self.tz).timestamp() if text else None
+
+    def pick_time(self, form):
+        """(giờ đăng, câu thông báo) theo nút người dùng bấm: mode=now hoặc mode=schedule."""
+        mode = form.get("mode") or ("schedule" if form.get("when") else "now")  # trang mở từ bản cũ không có mode
+        if mode == "now":
+            return now(), self.NOW_NOTE
+        when = self.parse_when(form.get("when", ""))
+        if when is None:
+            raise Rejected("chưa chọn giờ đăng")
+        if when < now() - 60:  # ô chọn giờ chỉ chính xác đến phút
+            raise Rejected("giờ đăng đã qua, hãy chọn giờ khác hoặc bấm Đăng ngay")
+        return when, f"Đã lên lịch đăng lúc {self.when(when)}"
+
+    def time_input(self, value=None):
+        stamp = lambda ts: datetime.fromtimestamp(ts, self.tz).strftime("%Y-%m-%dT%H:%M")
+        chosen = f' value="{stamp(value)}"' if value and value > now() else ""
+        return (f'<input type="datetime-local" name="when" required min="{stamp(now())}"{chosen} '
+                f'aria-label="Giờ đăng (UTC{self.cfg.tz_offset:+g})">')
 
     def link(self, content_id, text):
         return f'<a class="title" href="/portal/video/{content_id}">#{content_id} {esc(text)}</a>'
@@ -160,7 +186,7 @@ class Portal:
             (bool(cfg.enabled_platforms()), "Ít nhất một nền tảng đăng bài", "/portal/settings#facebook"),
             (settings.ready(cfg, "telegram"), "Thông báo Telegram", "/portal/settings#telegram"),
             (bool(video.assets(cfg)), "Ảnh hoặc clip nền", "/portal/assets"),
-            (alive, "n8n đang gọi lịch đăng", "/portal/logs"),
+            (alive, "n8n đang chạy (tự viết kịch bản, lấy video MUSE)", "/portal/logs"),
         ]
         done = sum(ok for ok, _, _ in checks)
         setup = "".join(f'<li class="{"done" if ok else ""}"><a href="{href}">{label}</a></li>'
@@ -188,7 +214,7 @@ class Portal:
         mine = {c["id"] for c, _, _ in items}
         upcoming = [j for j in upcoming if j["content_id"] in mine][:8]
         timeline = "".join(f'<li><time>{self.when(j["scheduled_at"])}</time>{chip(j["platform"])}'
-                           f'{self.link(j["content_id"], j["topic"])}{badge(j["status"])}</li>' for j in upcoming)
+                           f'{self.link(j["content_id"], j["topic"])}{badge(job_state(j))}</li>' for j in upcoming)
         timeline = (f'<ul class="timeline">{timeline}</ul>' if timeline else
                     empty("Chưa có bài nào chờ đăng.", "/portal/ideas", "Tạo nội dung")
                     if can("content.create") else empty("Chưa có bài nào chờ đăng."))
@@ -288,11 +314,11 @@ class Portal:
             right += card("Đang chờ quản trị viên duyệt", f'<p class="muted">Caption dự kiến:</p><ul class="jobs">{captions}</ul>')
         elif status == "review":
             right += card("Duyệt và đăng", self.publish_form(base + "/approve", self.cfg.enabled_platforms(),
-                                                             script, "Duyệt và lên lịch", c["video"]))
+                                                             script, "Duyệt và ", c["video"]))
         if jobs:
             rows = "".join(
                 f'<li class="job"><div class="jobhead">{chip(j["platform"])}<time>{self.when(j["scheduled_at"])}</time>'
-                f'{badge(j["status"])}</div>' + (f'<small>{esc(j["error"])[:200]}</small>' if j["error"] else "")
+                f'{badge(job_state(j))}</div>' + (f'<small>{esc(j["error"])[:200]}</small>' if j["error"] else "")
                 + self.caption_box(j, cid, on("schedule.manage", c))
                 + f'<div class="actions">{self.job_actions(j, cid) if on("schedule.manage", c) else ""}</div></li>'
                 for j in jobs)
@@ -300,7 +326,7 @@ class Portal:
         if status == "approved" and on("content.approve", c):
             rest = [p for p in self.cfg.enabled_platforms() if p not in {j["platform"] for j in jobs}]
             if rest:
-                right += card("Đăng thêm nền tảng", self.publish_form(base + "/platforms", rest, script, "Thêm vào lịch"))
+                right += card("Đăng thêm nền tảng", self.publish_form(base + "/platforms", rest, script))
         if status in ("review", "failed", "rejected") and "scenes" in script and on("content.produce", c):
             scenes = "".join(f'<label>Cảnh {i + 1}<textarea name="voiceover" rows="2">{esc(s["voiceover"])}</textarea></label>'
                              for i, s in enumerate(script["scenes"]))
@@ -314,10 +340,10 @@ class Portal:
                           '<button class="btn">Lưu</button></form>')
         body = top + (f'<div class="cols detail"><div class="sticky">{left}</div><div>{right}</div></div>'
                       if left else right)
-        busy = status in BUSY or any(j["status"] == "working" for j in jobs)
+        busy = status in BUSY or any(map(moving, jobs))
         return f"Video #{cid}", body, busy
 
-    def publish_form(self, action, platforms, script, label, seen=""):
+    def publish_form(self, action, platforms, script, prefix="", seen=""):
         if not platforms:
             if not self.access.can("settings.manage"):
                 return empty("Chưa cấu hình nền tảng nào. Nhờ quản trị viên cấu hình.")
@@ -328,11 +354,17 @@ class Portal:
             fields += (f'<fieldset><label class="row"><input type="checkbox" name="platform" value="{p}" checked> '
                        f'{chip(p)}{note}</label><textarea name="caption_{p}" rows="4" maxlength="2200">'
                        f'{esc(script.get("captions", {}).get(p) or script.get("captions", {}).get("facebook"))}</textarea></fieldset>')
-        return (f'<form method="post" action="{action}">{fields}<label>Giờ đăng (UTC{self.cfg.tz_offset:+g}, để trống = ngay)'
-                f'<input type="datetime-local" name="when"></label><button class="btn primary">{label}</button></form>')
+        # Nút lên lịch đứng trước để phím Enter không bao giờ thành đăng ngay.
+        name = lambda text: (prefix + text).capitalize()
+        return (f'<form method="post" action="{action}">{fields}'
+                f'<div class="when"><label>Giờ đăng (UTC{self.cfg.tz_offset:+g}){self.time_input()}</label>'
+                f'<button class="btn" name="mode" value="schedule">{name("đăng theo lịch")}</button></div>'
+                '<p class="or">hoặc</p>'
+                '<button class="btn primary" name="mode" value="now" formnovalidate '
+                f'data-confirm="Đăng ngay lên các nền tảng đã chọn?">{name("đăng ngay")}</button></form>')
 
     def caption_box(self, j, content_id, allowed=True):
-        editable = allowed and j["status"] == "queued" and not j["publish_sent"] and not j["platform_ref"]
+        editable = allowed and job_state(j) == "queued" and not j["publish_sent"] and not j["platform_ref"]
         if not editable:
             return f'<details><summary>Caption</summary><p class="caption">{esc(j["caption"])}</p></details>'
         return (f'<details><summary>Sửa caption</summary><form method="post" action="/portal/job/{j["id"]}/caption">'
@@ -409,13 +441,15 @@ class Portal:
 
     def job_actions(self, j, content_id):
         base, extra = f"/portal/job/{j['id']}", f'<input type="hidden" name="content" value="{content_id}">'
-        if j["status"] == "queued" and not j["publish_sent"]:
-            picker = extra + '<input type="datetime-local" name="when" required aria-label="Giờ mới">'
+        if job_state(j) == "queued" and not j["publish_sent"]:
+            picker = extra + self.time_input(j["scheduled_at"])
             return (button(base + "/now", "Đăng ngay", "primary", "Đăng ngay bây giờ?", extra)
-                    + button(base + "/reschedule", "Đổi giờ", "", "", picker)
+                    + button(base + "/reschedule", "Đăng theo lịch", "", "", picker)
                     + button(base + "/cancel", "Hủy", "danger", "Hủy bài đăng này?", extra))
         if j["status"] == "cancelled":
-            return button(base + "/restore", "Khôi phục", "", "", extra)
+            if j["scheduled_at"] > now():
+                return button(base + "/restore", "Khôi phục", "", "", extra)
+            return button(base + "/restore", "Khôi phục theo giờ mới", "", "", extra + self.time_input())
         if j["status"] == "inbox":
             return button(base + "/confirm", "Tôi đã đăng trên TikTok", "primary", "", extra)
         if j["status"] in ("failed", "needs_check"):
@@ -444,13 +478,13 @@ class Portal:
                 key = "Lịch sử"
             groups.setdefault(key, []).append(
                 f'<li class="job"><div class="jobhead"><time>{self.when(j["scheduled_at"])}</time>{chip(j["platform"])}'
-                f'{self.link(j["content_id"], j["topic"])}{badge(j["status"])}</div>'
+                f'{self.link(j["content_id"], j["topic"])}{badge(job_state(j))}</div>'
                 + (f'<small>{esc(j["error"])[:200]}</small>' if j["error"] else "")
                 + f'<div class="actions">{self.job_actions(j, 0) if manage else ""}</div></li>')
         body = "".join(card(key, f'<ul class="jobs">{"".join(groups[key])}</ul>')
                        for key in ("Cần bạn xử lý", "Chờ quản trị viên xử lý", "Sắp đăng", "Lịch sử") if key in groups)
         body = body or empty("Chưa có lịch đăng nào.", "/portal/videos?status=review", "Xem video chờ duyệt")
-        return "Lịch đăng", body, any(j["status"] == "working" for j in items)
+        return "Lịch đăng", body, any(map(moving, items))
 
     def assets(self):
         tiles = ""
@@ -575,7 +609,7 @@ class Portal:
         last = self.db.one("select value from kv where key='last_tick'")
         seen = self.when(float(last["value"])) if last else "chưa lần nào"
         feed = f'<ul class="timeline logs">{rows}</ul>' if rows else empty("Chưa có hoạt động nào.")
-        return "Nhật ký", card("Hoạt động gần đây", f"<p>n8n gọi lịch đăng lần cuối: <b>{seen}</b></p>" + feed), False
+        return "Nhật ký", card("Hoạt động gần đây", f"<p>n8n gọi ứng dụng lần cuối: <b>{seen}</b></p>" + feed), False
 
     # --- tài khoản và phân quyền ---
 

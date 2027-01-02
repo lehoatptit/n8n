@@ -21,6 +21,7 @@ flowchart LR
 | Quyết định | Chọn | Phương án khác | Lý do | Đánh đổi |
 |---|---|---|---|---|
 | Logic đăng bài | Dịch vụ Python | Toàn bộ bằng node n8n | Chống đăng trùng và xử lý lỗi cần kiểm thử tự động được | Sửa logic phải sửa code |
+| Lịch đăng bài | Bộ hẹn giờ trong ứng dụng, n8n dự phòng | Chỉ n8n | Đăng ngay không phải chờ, n8n dừng không lỡ lịch | Hai nguồn gọi, cần khóa chống trùng |
 | Vai trò n8n | Chỉ hẹn giờ; ứng dụng gọi AI | Gọi AI trong n8n | Khóa, mô hình, phong cách sửa trên portal và kiểm thử được | Thêm một dịch vụ |
 | Database | SQLite | PostgreSQL | Một người dùng, vài video/ngày, một tiến trình ghi; sao lưu là chép file | Không chạy được nhiều bản ứng dụng |
 | Hàng đợi | Khóa theo hàng trong DB | Redis queue mode | Tải rất nhỏ | Dựng video tuần tự |

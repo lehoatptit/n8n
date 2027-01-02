@@ -91,7 +91,7 @@ fieldset{border:1px solid var(--line);border-radius:14px;margin:0 0 12px;padding
 .btn:hover{transform:translateY(-2px);border-color:var(--brand)}.btn:active{transform:scale(.96)}.btn:disabled{opacity:.55;cursor:wait}
 .btn.primary{background:linear-gradient(120deg,#4f46e5,#9333ea 60%,#db2777);color:#fff;border:0;box-shadow:0 6px 18px rgba(147,51,234,.32)}.btn.danger{color:#ef4444;border-color:rgba(239,68,68,.4)}
 .inline{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0}.inline input[type=datetime-local]{width:auto;margin:0;padding:8px}
-.inline input[type=text]{width:240px;max-width:100%;margin:0;padding:8px 11px}details{margin-top:6px}summary{cursor:pointer;font-size:13px;color:var(--brand)}.caption{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}details .btn{margin-top:6px}
+.when{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.when label{margin:0}.or{margin:10px 0;color:var(--muted);font-size:13px}.inline input[type=text]{width:240px;max-width:100%;margin:0;padding:8px 11px}details{margin-top:6px}summary{cursor:pointer;font-size:13px;color:var(--brand)}.caption{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}details .btn{margin-top:6px}
 video{max-width:100%}.tiles.wide{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}.voice audio{width:100%;height:38px}.voice.using{border-color:#10b981;box-shadow:0 0 0 2px rgba(16,185,129,.35)}.search select{width:auto;margin:0}.search.inline input{width:200px;min-width:0}.search.inline{flex-wrap:wrap}.card>video{display:block;width:100%;max-height:72vh;border-radius:13px;background:#000}progress{width:100%;margin-bottom:10px;accent-color:var(--brand)}
 .alert{padding:10px 13px;border-radius:11px;background:rgba(239,68,68,.12);overflow-wrap:anywhere}.bad{color:#ef4444}
 .spinner{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--brand);animation:spin .8s linear infinite}.spinner.big{width:52px;height:52px;border-width:5px;margin:auto}.making{text-align:center;padding:40px 10px}
@@ -119,11 +119,12 @@ __WHO__<form method="post" action="/portal/logout"><button>Đăng xuất</button
 <dialog id="ask"><h2>Xác nhận</h2><p></p><div><button type="button" class="btn" value="no">Quay lại</button><button type="button" class="btn primary" value="yes">Đồng ý</button></div></dialog>
 <script>
 let dirty=false;document.addEventListener('input',()=>dirty=true);
-const ask=document.getElementById('ask');let pending=null;
-ask.addEventListener('click',e=>{const v=e.target.value;if(!v)return;ask.close();if(v==='yes'&&pending){pending.dataset.ok='1';pending.requestSubmit()}pending=null});
+const ask=document.getElementById('ask');let pending=null,by=null;
+ask.addEventListener('click',e=>{const v=e.target.value;if(!v)return;ask.close();if(v==='yes'&&pending){pending.dataset.ok='1';pending.requestSubmit(by)}pending=by=null});
 document.querySelectorAll('form[method=post]').forEach(f=>f.addEventListener('submit',e=>{
- if(f.dataset.confirm&&!f.dataset.ok){e.preventDefault();pending=f;ask.querySelector('p').textContent=f.dataset.confirm;ask.showModal();return}
- const b=f.querySelector('button.btn:not([type=button])');if(b)setTimeout(()=>b.disabled=true,0)}));
+ const q=e.submitter?.dataset.confirm||f.dataset.confirm;
+ if(q&&!f.dataset.ok){e.preventDefault();pending=f;by=e.submitter;ask.querySelector('p').textContent=q;ask.showModal();return}
+ setTimeout(()=>f.querySelectorAll('button.btn:not([type=button])').forEach(b=>b.disabled=true),0)}));
 document.addEventListener('play',e=>{if(e.target.tagName==='AUDIO')document.querySelectorAll('audio').forEach(a=>{if(a!==e.target)a.pause()})},true);
 document.querySelectorAll('[data-price]').forEach(i=>i.addEventListener('input',()=>{const v=(i.value*i.dataset.price||0).toFixed(2);i.parentElement.querySelector('.cost').textContent=v;i.form.dataset.confirm='Gửi cho MUSE? Phí khoảng '+v+' USD.'}));
 document.querySelectorAll('.eye').forEach(b=>b.onclick=()=>{const i=b.previousElementSibling,s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Ẩn':'Hiện'});
