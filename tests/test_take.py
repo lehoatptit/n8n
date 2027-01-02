@@ -234,7 +234,7 @@ class TakeTest(Base):
         self.assertEqual(re.findall(r"<h3>(.*?)</h3>", menu), ["Sáng tạo", "Thư viện", "Xuất bản", "Quản trị"])
         self.assertEqual(re.findall(r'href="(/portal[^"]*)"', menu)[:-1],
                          ["/portal/muse", "/portal"] + [f"/portal/{x}" for x in (
-                             "muse", "ideas", "videos", "clips", "assets", "voices", "schedule", "settings", "lipsync", "logs", "users")])
+                             "muse", "ideas", "videos", "clips", "assets", "voices", "schedule", "settings", "lipsync", "logs", "users", "account")])
 
     def test_lipsync_guards(self):
         cid = self.waiting()
