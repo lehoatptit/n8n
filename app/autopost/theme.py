@@ -12,6 +12,9 @@ ICONS = {
     "check": "M4 12l5 5L20 6",
     "spark": "M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 3v4M21 5h-4",
     "mic": "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
+    "user": "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c0-4 3.5-6 8-6s8 2 8 6",
+    "users": "M9 5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM2 20c0-3.500 3-5 7-5s7 1.500 7 5M16 5a3.500 3.500 0 0 1 0 7M18 15c2.500.5 4 2 4 5",
+    "shield": "M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4",
     "inbox": "M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5",
 }
 
@@ -88,12 +91,14 @@ fieldset{border:1px solid var(--line);border-radius:14px;margin:0 0 12px;padding
 .btn:hover{transform:translateY(-2px);border-color:var(--brand)}.btn:active{transform:scale(.96)}.btn:disabled{opacity:.55;cursor:wait}
 .btn.primary{background:linear-gradient(120deg,#4f46e5,#9333ea 60%,#db2777);color:#fff;border:0;box-shadow:0 6px 18px rgba(147,51,234,.32)}.btn.danger{color:#ef4444;border-color:rgba(239,68,68,.4)}
 .inline{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0}.inline input[type=datetime-local]{width:auto;margin:0;padding:8px}
-details{margin-top:6px}summary{cursor:pointer;font-size:13px;color:var(--brand)}.caption{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}details .btn{margin-top:6px}
+.inline input[type=text]{width:240px;max-width:100%;margin:0;padding:8px 11px}details{margin-top:6px}summary{cursor:pointer;font-size:13px;color:var(--brand)}.caption{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}details .btn{margin-top:6px}
 video{max-width:100%}.tiles.wide{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}.voice audio{width:100%;height:38px}.voice.using{border-color:#10b981;box-shadow:0 0 0 2px rgba(16,185,129,.35)}.search select{width:auto;margin:0}.search.inline input{width:200px;min-width:0}.search.inline{flex-wrap:wrap}.card>video{display:block;width:100%;max-height:72vh;border-radius:13px;background:#000}progress{width:100%;margin-bottom:10px;accent-color:var(--brand)}
 .alert{padding:10px 13px;border-radius:11px;background:rgba(239,68,68,.12);overflow-wrap:anywhere}.bad{color:#ef4444}
 .spinner{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--brand);animation:spin .8s linear infinite}.spinner.big{width:52px;height:52px;border-width:5px;margin:auto}.making{text-align:center;padding:40px 10px}
 .masonry{columns:2 380px;column-gap:18px}.masonry .card{break-inside:avoid;animation:none}
 .secret{display:flex;gap:6px;align-items:end}.secret input{flex:1}.test{border-top:1px dashed var(--line);padding-top:12px}.result{display:block;font-size:13px;margin-top:6px;overflow-wrap:anywhere}.result.ok{color:#10b981}.result.bad{color:#ef4444}
+.who{margin:auto 0 8px;padding:10px 12px 0;border-top:1px solid rgba(255,255,255,.16);overflow-wrap:anywhere}.who b{display:block}.who small{color:#c7d2fe}.who+form{margin-top:0}
+.matrix{width:100%;border-collapse:collapse}.matrix th,.matrix td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}.matrix th:not(:first-child),.matrix td:not(:first-child){text-align:center;width:24%}.matrix .group th{text-align:left!important;color:var(--brand);font-size:13px;padding-top:18px}.matrix input{width:20px;height:20px;accent-color:var(--brand)}
 .savebar{position:sticky;bottom:0;padding:12px 0;text-align:right;background:linear-gradient(transparent,var(--bg) 40%)}
 .loading{position:fixed;top:0;left:0;height:3px;width:35%;z-index:20;background:linear-gradient(90deg,#4f46e5,#db2777,#22d3ee);animation:slidebar 1.6s ease-in-out infinite}
 .toast{position:fixed;top:16px;right:16px;max-width:min(420px,90vw);z-index:30;color:#fff;background:linear-gradient(120deg,#059669,#10b981);padding:13px 18px;border-radius:13px;box-shadow:0 14px 34px rgba(0,0,0,.3);animation:slide .35s both,fade .4s 6s forwards}
@@ -105,12 +110,12 @@ dialog.picker{width:min(960px,94vw);max-height:88vh;overflow:auto}dialog.picker>
 @keyframes float{50%{transform:translateY(-6px)}}@keyframes nudge{50%{transform:translateX(3px)}}@keyframes ping{0%{box-shadow:0 0 0 0 rgba(139,92,246,.6)}100%{box-shadow:0 0 0 12px rgba(139,92,246,0)}}
 @keyframes slidebar{0%{left:-35%}100%{left:100%}}
 @media (max-width:980px){.cols,.cols.even,.cols.detail{grid-template-columns:minmax(0,1fr)}.sticky{position:static;order:2}.card>video{max-height:60vh}.pipeline{grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:10px}.node{padding:12px}.node:after{display:none}}
-@media (max-width:760px){.layout{display:block}aside{flex-direction:row;align-items:center;height:auto;overflow-x:auto;padding:9px;z-index:10}.brand{padding:0}.brand span{display:none}aside nav a{white-space:nowrap;padding:8px 11px}aside form{margin:0}main{padding:16px 13px}.search input{min-width:0}}
+@media (max-width:760px){.layout{display:block}aside{flex-direction:row;align-items:center;height:auto;overflow-x:auto;padding:9px;z-index:10}.brand{padding:0}.brand span{display:none}aside nav a{white-space:nowrap;padding:8px 11px}aside form{margin:0}.who{display:none}main{padding:16px 13px}.search input{min-width:0}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body__REFRESH__>__LOADING____TOAST__
 <div class="layout"><aside><a class="brand" href="/portal"><i>▶</i><span><b>Oneplatform</b><small>All in one solution !</small></span></a><nav>__NAV__</nav>
-<form method="post" action="/portal/logout"><button>Đăng xuất</button></form></aside>
-<main><div class="top"><h1>__TITLE__</h1><div><a class="btn" href="/portal/videos#upload">Tải video</a><a class="btn primary" href="/portal/ideas">+ Ý tưởng mới</a></div></div>__BODY__</main></div>
+__WHO__<form method="post" action="/portal/logout"><button>Đăng xuất</button></form></aside>
+<main><div class="top"><h1>__TITLE__</h1><div>__TOP__</div></div>__BODY__</main></div>
 <dialog id="ask"><h2>Xác nhận</h2><p></p><div><button type="button" class="btn" value="no">Quay lại</button><button type="button" class="btn primary" value="yes">Đồng ý</button></div></dialog>
 <script>
 let dirty=false;document.addEventListener('input',()=>dirty=true);

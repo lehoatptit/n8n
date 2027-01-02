@@ -405,9 +405,9 @@ class PortalTest(Base):
         self.approved(["facebook"], at=now() + 3600)
         self.svc.add_idea("ý")
         pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets", "/portal/voices", "/portal/muse",
-                 "/portal/settings", "/portal/logs", "/portal/video/1", "/portal/video/2"]
-        routes = re.compile(r"/portal(/(ideas|muse|videos|schedule|assets|voices|settings|logs|video/\d+))?")
-        posts = re.compile(r"/portal/(settings|logout|ideas/add|assets/delete|voices/choose|muse/create|video/\d+/(write|delete|update|retry|"
+                 "/portal/settings", "/portal/logs", "/portal/users", "/portal/permissions", "/portal/account", "/portal/video/1", "/portal/video/2"]
+        routes = re.compile(r"/portal(/(ideas|muse|videos|schedule|assets|voices|settings|logs|users|permissions|account|video/\d+))?")
+        posts = re.compile(r"/portal/(settings|logout|permissions|users/add|ideas/add|assets/delete|voices/choose|muse/create|video/\d+/(write|delete|update|retry|"
                            r"script|approve|reject|back|restore|platforms)|job/\d+/(now|reschedule|cancel|restore|"
                            r"published|retry|caption|confirm))")
         for path in pages:
