@@ -14,6 +14,7 @@ from .auth import Auth, Disabled, Locked, login_page, safe_next
 from .core import ACTOR, Config, notify
 from .perms import Access, Forbidden
 from .portal import Portal
+from .project_page import ProjectPage
 from .service import Rejected, Service
 from .take import gap_note
 from .trial import muse_seconds
@@ -40,7 +41,7 @@ MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch b�
 
 def from_script(path):
     """Địa chỉ do script của trang gọi: lỗi trả về dạng JSON, không chuyển trang."""
-    return path.startswith("/portal/test/") or path in ("/portal/muse/caption", "/portal/muse/voice")
+    return path.startswith("/portal/test/") or path in ("/portal/muse/caption", "/portal/muse/voice") or path.endswith("/autosave")
 
 
 def make_handler(service: Service):
@@ -220,6 +221,13 @@ def make_handler(service: Service):
                         return self.reply(200, {"caption": service.suggest_caption(fields.get("prompt", [""])[0])})
                     except Rejected as exc:
                         return self.reply(400, {"error": str(exc)})
+                if m := re.fullmatch(r"/portal/project/(\d{1,12})/autosave", path):
+                    fields = {k: v[0] for k, v in parse_qs(raw.decode(), keep_blank_values=True).items()}
+                    try:
+                        service.projects.save(self.project(int(m[1]))["id"], fields)
+                        return self.reply(200, ProjectPage(Portal(service, self.access)).summary(int(m[1])))
+                    except (Rejected, ValueError) as exc:
+                        return self.reply(400, {"error": str(exc) if isinstance(exc, Rejected) else "dữ liệu không hợp lệ"})
                 if path == "/portal/muse/voice":
                     fields = {k: v[0] for k, v in parse_qs(raw.decode(), keep_blank_values=True).items()}
                     try:
@@ -299,7 +307,7 @@ def make_handler(service: Service):
             portal = Portal(service, self.access)
             query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": lambda: portal.schedule(query.get("from", "")),
-                     "assets": portal.assets, "muse": portal.muse_page,
+                     "assets": portal.assets, "muse": portal.muse_page, "projects": lambda: ProjectPage(portal).listing(),
                      "muse/voices": lambda: portal.voice_list(*(query.get(k, "") for k in ("tab", "page", "gender", "q", "region")), purpose="take"),
                      "lipsync": lambda: portal.lipsync_page(query.get("voice", "")), "settings": portal.settings_form,
                      "logs": lambda: portal.logs(*(query.get(k, "") for k in ("kind", "who", "days", "q"))),
@@ -315,6 +323,19 @@ def make_handler(service: Service):
                 except Rejected as exc:
                     self.toast("error", str(exc))
                     return self.redirect("/portal/videos")
+            elif m := re.fullmatch(r"project/(\d{1,12})(/voices)?", route):
+                if not self.access.page("projects"):
+                    raise Forbidden
+                try:
+                    project, page, cast = self.project(int(m[1])), ProjectPage(portal), query.get("cast", "")
+                    if m[2]:
+                        title, body, refresh = page.voices(project, cast, *(query.get(k, "") for k in ("tab", "page", "gender", "q", "region")))
+                    else:
+                        title, body, refresh = page.detail(project, query.get("step", ""), cast)
+                    active = "projects"
+                except Rejected as exc:
+                    self.toast("error", str(exc))
+                    return self.redirect("/portal/projects")
             elif route in pages:
                 if not self.access.page(route):
                     raise Forbidden
@@ -360,6 +381,60 @@ def make_handler(service: Service):
                 out |= {"note": gap_note(length, voice["seconds"]), "fits": voice["seconds"] <= length}
             return out
 
+        def project(self, project_id):
+            """Dự án của chính người này; quản trị viên mở được mọi dự án."""
+            row = service.projects.get(project_id)
+            if not self.access.owns(row):
+                raise Rejected("không tìm thấy dự án")  # giống mã không tồn tại
+            return row
+
+        def change_project(self, project_id, action, first):
+            """Một nút bấm trong dự án. Lỗi thì quay lại đúng bước đang làm."""
+            projects, step, cast, note = service.projects, 1, "", None
+            self.project(project_id)
+            try:
+                if action == "save":  # luôn lưu các ô trước, rồi mới làm việc của nút
+                    projects.save(project_id, first)
+                    act, _, number = first.get("do", "save").partition(":")
+                    if act == "add":
+                        note, target = "Đã thêm cảnh", f"#scene-{projects.add_scene(project_id)}"
+                    elif act == "cast":
+                        note, target = "Đã thêm nhân vật", f"#cast-{projects.add_cast(project_id)}"
+                    elif act == "drop":
+                        projects.drop_scene(project_id, int(number))
+                        note, target = "Đã xóa cảnh", ""
+                    elif act == "dropcast":
+                        projects.drop_cast(project_id, int(number))
+                        note, target = "Đã xóa nhân vật", "#cast"
+                    elif act == "split":
+                        projects.order_split(project_id)
+                        background(projects.split, project_id)
+                        note, target = "AI đang chia cảnh, trang sẽ tự cập nhật", ""
+                    elif act == "next":
+                        projects.go(project_id, 2)
+                        note, target, step = "Đã lưu kịch bản", "", 2
+                    else:
+                        note, target = "Đã lưu", ""
+                else:
+                    step, target = 2, ""
+                    if action == "voice":
+                        cast = f"&cast={int(first.get('cast') or 0)}"
+                        projects.choose(project_id, int(first.get("cast") or 0), first.get("voice", ""), first.get("owner", ""),
+                                        first.get("name", ""), first.get("preview", ""))
+                        note = "Đã chọn giọng"
+                    elif action == "speak":
+                        projects.order_voices(project_id)
+                        background(projects.speak, project_id, self.user["id"])
+                        note = "Đang tạo giọng, trang sẽ tự cập nhật"
+                    else:
+                        projects.stretch(project_id, int(first.get("scene") or 0))
+                        note = "Đã tăng thời lượng cảnh"
+                self.toast("ok", note)
+            except Rejected as exc:
+                self.toast("error", str(exc))
+                target = ""
+            self.redirect(f"/portal/project/{project_id}?step={step}{cast}{target}")
+
         def form(self, path, data, perm):
             portal, me = Portal(service, self.access), self.user
             first = {k: v[0] for k, v in data.items()}
@@ -400,6 +475,16 @@ def make_handler(service: Service):
             elif path == "/portal/lipsync/delete":
                 service.trial.delete(int(first.get("id") or 0))
                 done, target = "delete", "/portal/lipsync"
+            elif path == "/portal/projects/add":
+                if first.get("do") == "split" and not first.get("idea", "").strip():
+                    raise Rejected("nhập Ý tưởng trước")  # không để lại dự án trống
+                project_id = service.projects.create(first.get("idea", "").replace("\r\n", "\n"), me["id"])
+                return self.change_project(project_id, "save", {"do": "split" if first.get("do") == "split" else "add"})
+            elif m := re.fullmatch(r"/portal/project/(\d{1,12})/(save|voice|speak|stretch|delete)", path):
+                if m[2] != "delete":
+                    return self.change_project(int(m[1]), m[2], first)
+                service.projects.delete(self.project(int(m[1]))["id"])
+                done, target = "delete", "/portal/projects"
             elif path == "/portal/ideas/add":
                 made = service.add_ideas(first.get("topics", ""), first.get("material", ""), me["id"])
                 note = f"Đã thêm {len(made)} ý tưởng" if len(made) > 1 else None

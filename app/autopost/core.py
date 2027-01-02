@@ -119,6 +119,13 @@ create table if not exists trial(id integer primary key autoincrement, kind text
 create table if not exists take(id integer primary key autoincrement, content_id integer, kind text not null, owner_id integer,
   text text, voice text, sound_id integer, clip text, file text, seconds real, cost real, status text not null, job text,
   error text, created_at real not null);
+create table if not exists project(id integer primary key autoincrement, name text not null default '', idea text not null default '',
+  step integer not null default 1, status text not null default 'draft', error text, owner_id integer, created_at real not null, updated_at real not null);
+create table if not exists project_cast(id integer primary key autoincrement, project_id integer not null references project(id) on delete cascade,
+  name text not null default '', look text not null default '', voice text);
+create table if not exists scene(id integer primary key autoincrement, project_id integer not null references project(id) on delete cascade,
+  pos integer not null, image text not null default '', cast_id integer references project_cast(id) on delete set null,
+  line text not null default '', seconds integer not null default 6, lipsync integer not null default 1, sound_id integer);
 create table if not exists kv(key text primary key, value text not null);
 create table if not exists session(id text primary key, expires real not null);
 create table if not exists event(id integer primary key autoincrement, at real not null,
@@ -136,7 +143,8 @@ create table if not exists account(
 );
 """
 # Cột thêm vào bảng đã có ở bản trước. Phiên cũ thuộc về admin (tài khoản số 1).
-COLUMNS = [("content", "owner_id", "integer"), ("content", "title", "text"), ("event", "actor", "text not null default ''"),
+COLUMNS = [("content", "owner_id", "integer"), ("content", "title", "text"), ("take", "scene_id", "integer"),
+           ("event", "actor", "text not null default ''"),
            ("session", "user_id", "integer not null default 1")]
 ROOT_ID = 1
 

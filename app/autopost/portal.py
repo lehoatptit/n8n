@@ -29,11 +29,11 @@ BUSY = ("scripting", "rendering", "working", *MAKING)
 PROGRESS = {"scripting": 30, "rendering": 65, "rendering_import": 50, "muse_wait": 10, "muse_sending": 20, "muse_running": 60}
 CREATE = ("muse", "Tạo video", "plus")  # nút chính; đến giai đoạn 3 sẽ mở dự án mới
 NAV = [("", [("", "Tổng quan", "home")]),
-       ("Sáng tạo", [("muse", "Video MUSE", "spark"), ("ideas", "Ý tưởng", "bulb")]),
-       ("Thư viện", [("videos", "Video", "film"), ("clips", "Cảnh quay", "camera"), ("assets", "Ảnh nền", "image"), ("voices", "Giọng đọc", "mic")]),
+       ("Sáng tạo", [("projects", "Dự án video", "film"), ("muse", "Video MUSE", "spark"), ("ideas", "Ý tưởng", "bulb")]),
+       ("Thư viện", [("videos", "Video", "stack"), ("clips", "Cảnh quay", "camera"), ("assets", "Ảnh nền", "image"), ("voices", "Giọng đọc", "mic")]),
        ("Xuất bản", [("schedule", "Lịch đăng", "calendar")]),
        ("Quản trị", [("settings", "Cấu hình", "gear"), ("lipsync", "Thử khớp miệng", "mic"), ("logs", "Nhật ký", "list"), ("users", "Thành viên", "users")])]
-TABBAR = [("", "Tổng quan", "home"), ("videos", "Video", "film"), CREATE, ("schedule", "Lịch đăng", "calendar")]
+TABBAR = [("", "Tổng quan", "home"), ("videos", "Video", "stack"), CREATE, ("schedule", "Lịch đăng", "calendar")]
 PLATFORMS = ("facebook", "instagram", "tiktok", "youtube")
 NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
 MARKS = {"facebook": "f", "instagram": "Ig", "tiktok": "Tk", "youtube": "Yt"}
@@ -1178,8 +1178,8 @@ class Portal:
         return (f'<button type="button" class="play" data-src="{esc(url)}" aria-label="Nghe thử {esc(name)}">{icon("play")}{icon("pause")}</button>'
                 if url else f'<span class="play off" title="Không có đoạn nghe thử">{icon("mute")}</span>')
 
-    def voice_list(self, tab="", page="", gender="", q="", region="", purpose=""):
-        """purpose='trial': chọn giọng cho trang Thử khớp miệng, không đổi giọng của video mới."""
+    def voice_list(self, tab="", page="", gender="", q="", region="", purpose="", cast=None):
+        """purpose='trial': chọn giọng cho trang Thử khớp miệng, không đổi giọng của video mới. cast: nhân vật của dự án video."""
         cfg = self.cfg
         if not cfg.tts_key:
             return "Giọng đọc", empty("Nhập ElevenLabs API key trong Cấu hình trước.",
@@ -1188,9 +1188,9 @@ class Portal:
         page = int(page) if page.isdigit() and len(page) < 4 else 0
         gender = gender if gender in voices.GENDERS else ""
         region = region if region in voices.REGIONS else ""
-        purpose = purpose if purpose in ("trial", "take") else ""
-        base = "/portal/muse/voices" if purpose == "take" else "/portal/voices"
-        state = {"for": "trial" if purpose == "trial" else "", "tab": tab, "gender": gender, "region": region, "q": q}
+        purpose = "cast" if cast else purpose if purpose in ("trial", "take") else ""
+        base = f"/portal/project/{cast['project_id']}/voices" if cast else "/portal/muse/voices" if purpose == "take" else "/portal/voices"
+        state = {"for": "trial" if purpose == "trial" else "", "cast": cast["id"] if cast else "", "tab": tab, "gender": gender, "region": region, "q": q}
 
         def to(**change):
             return base + (f"?{esc(query)}" if (query := urlencode({k: v for k, v in {**state, **change}.items() if v})) else "")
@@ -1203,9 +1203,11 @@ class Portal:
         search = (f'<form method="get" action="{base}" class="search">{hidden}{icon("search")}'
                   f'<input type="search" name="q" value="{esc(q)}" placeholder="Tìm tên giọng" aria-label="Tìm tên giọng"></form>')
         owner = self.access.user["id"] if self.access.user else None
-        using = {"trial": self.service.trial.chosen, "take": lambda: self.service.takes.chosen(owner)}.get(purpose, lambda: voices.current(cfg, self.db))()
+        using = {"trial": self.service.trial.chosen, "take": lambda: self.service.takes.chosen(owner), "cast": lambda: cast["voice"]}.get(purpose, lambda: voices.current(cfg, self.db))()
         play, plan, blocked = self.play, voices.plan(cfg), False
-        if using:
+        if cast:  # giọng đang dùng đã hiện ở thẻ nhân vật bên cạnh
+            head = ""
+        elif using:
             name = using["name"] or f"Mã {using['id']}"
             head = (f'<div class="using">{play(using["preview"], name)}<div><small>{USING[purpose]}</small><b>{esc(name)}</b></div>{self.wave(using["id"], 90)}<time></time></div>')
         else:
@@ -1230,9 +1232,9 @@ class Portal:
             owner = "" if v["added"] else v["owner"]
             choose = (dot("Đang dùng", "ok") if using and v["id"] == using["id"] else
                       '<button type="button" class="btn sm" disabled title="Gói ElevenLabs hiện tại không dùng được giọng này">Dùng giọng này</button>' if locked else button(
-                CHOOSE[purpose], "Dùng giọng này", "sm", "",
+                f"/portal/project/{cast['project_id']}/voice" if cast else CHOOSE[purpose], "Dùng giọng này", "sm", "",
                 "".join(f'<input type="hidden" name="{k}" value="{esc(x)}">' for k, x in
-                        (("voice", v["id"]), ("owner", owner), ("name", v["name"]), ("preview", v["preview"])))))
+                        (("voice", v["id"]), ("owner", owner), ("name", v["name"]), ("preview", v["preview"]), *([("cast", cast["id"])] if cast else [])))))
             rows += (f'<li>{play(v["preview"], v["name"])}<div class="who"><b>{esc(v["name"])}</b><small>{where}</small></div>'
                      f'<p title="{esc(v["description"][:300])}">{v["summary"]}</p>{self.wave(v["id"])}<div class="row end">{paid}{choose}</div></li>')
         if blocked:

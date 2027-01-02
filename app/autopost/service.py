@@ -10,6 +10,7 @@ from . import ai, muse, settings, trial, video, voices
 from .core import ACTOR, ApiError, Config, DB, Rejected, notify, now
 from .explain import explain
 from .platforms import ADAPTERS
+from .project import Projects
 from .take import Takes
 from .trial import Trial
 
@@ -82,7 +83,7 @@ class Service:
         self.render_lock = threading.Lock()
         self.tick_lock = threading.Lock()
         self.muse_lock = threading.Lock()
-        self.trial, self.takes = Trial(self), Takes(self)
+        self.trial, self.takes, self.projects = Trial(self), Takes(self), Projects(self)
         self.lengths = {}  # file video -> số giây thật
         self.wake = threading.Event()  # có bài vừa được lệnh đăng ngay
 
@@ -316,6 +317,7 @@ class Service:
                     "Dừng giữa chừng khi gửi lệnh MUSE. Kiểm tra dev.meta.ai trước khi tạo lại")
         self.trial.recover()
         self.takes.recover()
+        self.projects.recover()
 
     def pending_renders(self):
         return [r["id"] for r in self.db.all("select id from content where status='rendering'")]
