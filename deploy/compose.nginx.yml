@@ -1,0 +1,8 @@
+# Dùng khi máy chủ đã có nginx giữ cổng 80/443. Bật bằng dòng này trong .env:
+# COMPOSE_FILE=docker-compose.yml:deploy/compose.nginx.yml
+services:
+  app:
+    ports:
+      - "127.0.0.1:8010:8000"
+  caddy:
+    profiles: ["caddy"]
