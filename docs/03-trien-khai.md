@@ -65,7 +65,7 @@ Thiếu `client_max_body_size` thì tải video lên sẽ lỗi 413.
 
 ## 4. Cấu hình n8n (một lần)
 
-n8n chỉ hẹn giờ. Nạp credential và workflow bằng một lệnh:
+n8n chỉ hẹn giờ viết kịch bản và lấy video MUSE; lịch đăng bài do ứng dụng tự chạy. Nạp credential và workflow bằng một lệnh:
 
 ```bash
 sh deploy/n8n-setup.sh

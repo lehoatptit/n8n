@@ -13,16 +13,16 @@ Một người dùng (chủ tài khoản) sản xuất video dọc ngắn và đ
 | Tác nhân | Vai trò |
 |---|---|
 | Chủ tài khoản | Nhập ý tưởng, duyệt, bấm đăng trên TikTok, xử lý cảnh báo |
-| n8n | Hẹn giờ, gọi ứng dụng |
-| Ứng dụng autopost | Giữ trạng thái, dựng video, đăng bài |
+| n8n | Hẹn giờ viết kịch bản và lấy video MUSE; dự phòng cho lịch đăng |
+| Ứng dụng autopost | Giữ trạng thái, dựng video, đăng bài ngay hoặc đúng lịch |
 | Nền tảng và dịch vụ AI | Facebook, Instagram, TikTok, Claude, ElevenLabs |
 
 ## 3. Quy trình chính
 
 1. Chủ tài khoản thêm ý tưởng (chủ đề và tư liệu nguồn).
 2. Hệ thống viết kịch bản, tạo giọng, dựng video, kiểm tra chuẩn video.
-3. Chủ tài khoản nhận tin nhắn, mở trang duyệt, xem video, sửa caption, chọn nền tảng và giờ đăng.
-4. Đến giờ, hệ thống đăng. Facebook và Instagram đăng công khai. TikTok nhận bản nháp.
+3. Chủ tài khoản nhận tin nhắn, mở trang duyệt, xem video, sửa caption, chọn nền tảng, rồi bấm **đăng ngay** hoặc **đăng theo lịch** ([tài liệu 09](09-dang-ngay-va-len-lich.md)).
+4. Hệ thống đăng ngay hoặc khi đến giờ. Facebook và Instagram đăng công khai. TikTok nhận bản nháp.
 5. Với TikTok, chủ tài khoản mở app, dán caption, bật nhãn nội dung AI, bấm đăng.
 
 ## 4. Quy tắc nghiệp vụ
