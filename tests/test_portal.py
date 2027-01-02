@@ -414,7 +414,7 @@ class PortalTest(Base):
         pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets", "/portal/voices", "/portal/muse",
                  "/portal/lipsync", "/portal/settings", "/portal/logs", "/portal/users", "/portal/permissions", "/portal/account", "/portal/video/1", "/portal/video/2", "/portal/review"]
         routes = re.compile(r"/portal(/(static/[a-z]+\.css|review|ideas|muse|lipsync|videos|schedule|assets|voices|settings|logs|users|permissions|account|video/\d+))?")
-        posts = re.compile(r"/portal/(settings(/auto)?|logout|permissions|users/add|ideas/(add|write-all)|jobs/retry|assets/delete|voices/choose|muse/create|lipsync/(voice|muse|latentsync|delete)|video/\d+/(write|delete|update|retry|"
+        posts = re.compile(r"/portal/(settings(/auto)?|logout|permissions|users/add|ideas/(add|write-all)|jobs/retry|assets/delete|voices/choose|muse/create|lipsync/(voice|muse|latentsync|delete|choose)|video/\d+/(write|delete|update|retry|"
                            r"script|approve|reject|back|restore|platforms)|job/\d+/(now|reschedule|cancel|restore|"
                            r"published|retry|caption|confirm))")
         for path in pages:

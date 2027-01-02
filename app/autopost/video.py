@@ -64,8 +64,8 @@ def probe(cfg, path):
                            "-show_format", "-show_streams", str(path)]))
 
 
-def tts(cfg, text, out_path):
-    audio = request("POST", f"{cfg.tts_base}/v1/text-to-speech/{cfg.tts_voice}",
+def tts(cfg, text, out_path, voice=""):
+    audio = request("POST", f"{cfg.tts_base}/v1/text-to-speech/{voice or cfg.tts_voice}",
                     headers={"xi-api-key": cfg.tts_key},
                     json_body={"text": text, "model_id": cfg.tts_model}, raw=True, timeout=180)
     if not audio:

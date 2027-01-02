@@ -42,7 +42,7 @@ POST_PERMS = {"/portal/ideas/add": "content.create", "/portal/ideas/write-all": 
               "/portal/muse/create": "muse.create", "/portal/muse/caption": "muse.create", "/portal/settings": "settings.manage",
               "/portal/voices/choose": "settings.manage",
               **dict.fromkeys(("/portal/lipsync/voice", "/portal/lipsync/muse", "/portal/lipsync/latentsync",
-                               "/portal/lipsync/delete"), "settings.manage"),
+                               "/portal/lipsync/delete", "/portal/lipsync/choose"), "settings.manage"),
               "/portal/account/password": None}
 
 

@@ -1,6 +1,6 @@
 """Thử khớp miệng tiếng Việt trước khi làm nhánh video nhân vật nói.
 
-Một dòng trong bảng trial là một file giọng (kind='voice') hoặc một lần thử (kind='muse', 'latentsync').
+Một dòng trong bảng trial là một file giọng (kind='voice', cột prompt giữ tên giọng) hoặc một lần thử (kind='muse', 'latentsync').
 Tách khỏi content: bản thử không đi vào Chờ duyệt, không dùng hạn mức của video thật.
 """
 import json
@@ -9,10 +9,11 @@ import re
 import secrets
 import shutil
 
-from . import lipsync, muse, settings, video
+from . import lipsync, muse, video, voices
 from .core import ApiError, Rejected, now
 
 MAX_PER_DAY = 10      # số lệnh tính phí trong 24 giờ
+MAX_VOICES = 30       # số lần đọc thử trong 24 giờ, mỗi lần tốn credit ElevenLabs
 MAX_TEXT = 300
 GIVE_UP = 86400       # hỏi kết quả tối đa một ngày
 NAMES = {"muse": "MUSE tự khớp", "latentsync": "LatentSync"}
@@ -39,25 +40,46 @@ class Trial:
         return row
 
     def rows(self):
-        return self.db.all("select * from trial where status!='deleted' order by id desc limit 40")
+        """Bản thử mới nhất trước, kèm tên giọng và file giọng đã dùng."""
+        return self.db.all("select t.*, v.prompt voice_name from trial t left join trial v on v.id=t.voice_id "
+                           "where t.status!='deleted' and t.kind!='voice' order by t.id desc limit 40")
+
+    def sounds(self):
+        return self.db.all("select * from trial where status!='deleted' and kind='voice' order by id desc limit 6")
+
+    def chosen(self):
+        """Giọng để đọc thử: giọng chọn riêng ở trang này, chưa chọn thì theo Cấu hình."""
+        row = self.db.one("select value from kv where key='trial_voice'")
+        return json.loads(row["value"]) if row else voices.current(self.cfg, self.db, fetch=False)
+
+    def choose(self, voice_id, owner="", name="", preview=""):
+        """Chỉ đổi giọng đọc thử, không đụng giọng của video đang chạy hằng ngày."""
+        voice_id = self.service.own_voice(voice_id, owner, name)
+        self.db.run("insert or replace into kv(key,value) values('trial_voice',?)", json.dumps(
+            {"id": voice_id, "name": name[:90], "preview": voices.safe_url(self.cfg, preview)}, ensure_ascii=False))
 
     def voice(self, text):
         """Đọc thử một câu thành MP3."""
         text = " ".join(text.split())
         if not text or len(text) > MAX_TEXT:
             raise Rejected(f"câu đọc thử cần 1-{MAX_TEXT} ký tự")
-        if not settings.ready(self.cfg, "tts"):
-            raise Rejected("chưa chọn giọng đọc trong Cấu hình")
+        if not self.cfg.tts_key:
+            raise Rejected("chưa nhập ElevenLabs API key trong Cấu hình")
+        chosen = self.chosen()
+        if not chosen:
+            raise Rejected("chưa chọn giọng đọc")
+        if self.db.one("select count(*) n from trial where kind='voice' and created_at>?", now() - 86400)["n"] >= MAX_VOICES:
+            raise Rejected(f"đã đọc thử {MAX_VOICES} lần trong 24 giờ")
         name = f"trial-{secrets.token_urlsafe(16)}.mp3"
         target = self.cfg.data / "media" / name
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            video.tts(self.cfg, text, target)
+            video.tts(self.cfg, text, target, chosen["id"])
             seconds = float(video.probe(self.cfg, target)["format"]["duration"])
             if muse_seconds(seconds) > muse.MAX_SECONDS:
                 raise Rejected(f"giọng dài {seconds:.0f} giây, cần dưới 29 giây: rút ngắn câu đọc")
-            return self.db.run("insert into trial(kind,text,file,seconds,status,created_at) values('voice',?,?,?,'done',?)",
-                               text, name, seconds, now())
+            return self.db.run("insert into trial(kind,text,prompt,file,seconds,status,created_at) values('voice',?,?,?,?,'done',?)",
+                               text, chosen["name"] or f"Mã {chosen['id']}", name, seconds, now())
         except (ApiError, RuntimeError, KeyError, ValueError) as exc:
             target.unlink(missing_ok=True)
             self.service.log(f"Không tạo được giọng thử: {exc}", level="error")
@@ -74,6 +96,8 @@ class Trial:
     def order(self, kind, voice_id, prompt="", clip_id=0):
         """Giữ chỗ một lần thử, chưa gọi dịch vụ. Trả về mã; gọi submit ở luồng nền."""
         voice, clip = self.get(voice_id, "voice"), None
+        if not self.cfg.public_url.startswith("https://"):  # dịch vụ không tải được file thì vẫn có thể tính phí
+            raise Rejected("PUBLIC_URL chưa phải địa chỉ https, dịch vụ ngoài không tải được file giọng")
         if kind == "muse":
             prompt = prompt.strip()
             if not self.cfg.muse_key:

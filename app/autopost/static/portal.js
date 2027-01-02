@@ -281,6 +281,19 @@ if (picker) {
       area.replaceChildren(part);
     } catch { area.textContent = 'Không tải được danh sách giọng.'; }
   };
+  // Trang thử: lưu giọng rồi chỉ thay phần tên giọng, để không mất chữ đang gõ.
+  const swap = async form => {
+    const go = $('button', form); go.disabled = true;
+    try {
+      const doc = new DOMParser().parseFromString(await (await fetch(form.action, {method: 'POST', body: new URLSearchParams(new FormData(form))})).text(), 'text/html');
+      const part = doc.getElementById(picker.dataset.picker), said = $('.toast', doc);
+      if (!part) { location.reload(); return; }
+      const bad = said?.classList.contains('error');
+      if (!bad) { document.getElementById(picker.dataset.picker).replaceWith(part); box.close(); }
+      if (said) { toast(bad ? 'error' : 'ok', said.textContent); if (bad) box.append($('.toast')); }
+    } catch { toast('error', 'Không gọi được máy chủ'); box.append($('.toast')); }
+    go.disabled = false;
+  };
   picker.onclick = e => { e.preventDefault(); box.showModal(); load(picker.href); };
   box.firstElementChild.onclick = () => box.close();
   box.addEventListener('close', () => audio.pause());
@@ -288,6 +301,7 @@ if (picker) {
   box.addEventListener('submit', e => {
     const form = e.target;
     if (form.method === 'get') { e.preventDefault(); load('/portal/voices?' + new URLSearchParams(new FormData(form))); return; }
+    if (picker.dataset.picker) { e.preventDefault(); swap(form); return; }
     if (dirty) { e.preventDefault(); toast('error', 'Hãy lưu hoặc bỏ thay đổi trong Cấu hình trước khi đổi giọng.'); return; }
     const back = document.createElement('input'); back.type = 'hidden'; back.name = 'back'; back.value = 'settings'; form.append(back);
   });

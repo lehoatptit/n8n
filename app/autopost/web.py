@@ -27,7 +27,8 @@ MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch b�
             "script": "Đang dựng lại video", "approve": "Đã duyệt", "reject": "Đã từ chối",
             "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng", "published": "Đã ghi nhận bài đã đăng", "cancel": "Đã hủy bài đăng", "caption": "Đã lưu caption", "voice": "Đã chọn giọng đọc",
             "muse": "Đã gửi cho MUSE, video sẽ về sau vài phút",
-            "trial_voice": "Đã tạo giọng đọc thử", "trial": "Đã gửi bản thử, kết quả sẽ hiện trên trang này sau vài phút",
+            "trial_voice": "Đã tạo giọng đọc thử",
+            "trial_choose": "Đã chọn giọng. Bấm Tạo giọng đọc để nghe câu của bạn", "trial": "Đã gửi bản thử, kết quả sẽ hiện trên trang này sau vài phút",
             "account": "Đã cập nhật tài khoản", "created": "Đã tạo tài khoản, hãy gửi mật khẩu tạm cho người dùng",
             "password": "Đã đổi mật khẩu", "permissions": "Đã lưu ma trận phân quyền",
             "restore": "Đã khôi phục, video chờ duyệt", "platforms": "Đã thêm vào lịch đăng", "settings": "Đã lưu và áp dụng ngay"}
@@ -288,11 +289,11 @@ def make_handler(service: Service):
             portal = Portal(service, self.access)
             query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": lambda: portal.schedule(query.get("from", "")),
-                     "assets": portal.assets, "muse": portal.muse_page, "lipsync": portal.lipsync_page, "settings": portal.settings_form,
+                     "assets": portal.assets, "muse": portal.muse_page, "lipsync": lambda: portal.lipsync_page(query.get("voice", "")), "settings": portal.settings_form,
                      "logs": lambda: portal.logs(*(query.get(k, "") for k in ("kind", "who", "days", "q"))),
                      "videos": lambda: portal.videos(query.get("status", ""), query.get("q", "")),
                      "users": portal.users, "permissions": portal.users, "account": portal.account,
-                     "voices": lambda: portal.voice_list(*(query.get(k, "") for k in ("tab", "page", "gender", "q", "region"))),
+                     "voices": lambda: portal.voice_list(*(query.get(k, "") for k in ("tab", "page", "gender", "q", "region", "for"))),
                      "review": lambda: portal.review(query.get("id", ""))}
             if m := re.fullmatch(r"video/(\d{1,12})", route):
                 try:
@@ -355,11 +356,14 @@ def make_handler(service: Service):
             elif path == "/portal/lipsync/voice":
                 service.trial.voice(first.get("text", ""))
                 done, target = "trial_voice", "/portal/lipsync"
+            elif path == "/portal/lipsync/choose":
+                service.trial.choose(first.get("voice", ""), first.get("owner", ""), first.get("name", ""), first.get("preview", ""))
+                done, target = "trial_choose", "/portal/lipsync"
             elif path in ("/portal/lipsync/muse", "/portal/lipsync/latentsync"):
                 trial_id = service.trial.order(path.rsplit("/", 1)[1], int(first.get("voice") or 0),
                                                first.get("prompt", "").replace("\r\n", "\n"), int(first.get("clip") or 0))
                 background(service.trial.submit, trial_id)
-                done, target = "trial", "/portal/lipsync"
+                done, target = "trial", f"/portal/lipsync?voice={int(first['voice'])}"
             elif path == "/portal/lipsync/delete":
                 service.trial.delete(int(first.get("id") or 0))
                 done, target = "delete", "/portal/lipsync"
