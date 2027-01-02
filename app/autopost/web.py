@@ -2,21 +2,25 @@
 import hmac
 import json
 import re
-import shutil
 import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import perms, settings
+from . import perms, settings, video
 from .auth import Auth, Disabled, Locked, login_page, safe_next
 from .core import ACTOR, Config, notify
 from .perms import Access, Forbidden
 from .portal import Portal
 from .service import Rejected, Service
 
+STATIC = Path(__file__).parent / "static"
+TYPES = {".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2", ".txt": "text/plain", ".jpg": "image/jpeg",
+         ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".mp4": "video/mp4", ".mov": "video/quicktime",
+         ".webm": "video/webm"}
+BACK = ("/portal", "/portal/videos", "/portal/schedule")
 MAX_UPLOAD = 200_000_000
 MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch bản, trang sẽ tự cập nhật",
             "delete": "Đã xóa", "update": "Đã lưu ý tưởng", "retry": "Đang thử lại",
@@ -43,8 +47,8 @@ def make_handler(service: Service):
         def toast(self, kind, text):
             flash[self.user["id"]] = (kind, text)
 
-        def render(self, active, title, body, refresh=False, code=200):
-            document = Portal(service, self.access).page(active, title, body, flash.pop(self.user["id"], None), refresh)
+        def render(self, active, title, body, refresh=False, code=200, portal=None):
+            document = (portal or Portal(service, self.access)).page(active, title, body, flash.pop(self.user["id"], None), refresh)
             self.reply(code, document, "text/html", [
                 ("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "same-origin")])
 
@@ -150,6 +154,8 @@ def make_handler(service: Service):
                     return self.reply(200, {"ok": True})
                 if path.startswith("/media/"):
                     return self.media(path[7:])
+                if path.startswith("/portal/static/"):  # kiểu dáng, font: không có dữ liệu riêng tư
+                    return self.static(path[15:])
                 if path == "/portal/login":
                     if auth.user(self.headers):
                         return self.redirect("/portal")
@@ -161,6 +167,10 @@ def make_handler(service: Service):
                     if m := re.fullmatch(r"/review/(\d+)", path):
                         return self.redirect(f"/portal/video/{m[1]}", 302)
                     return self.redirect("/portal/settings" if path == "/setup" else "/portal", 302)
+                if m := re.fullmatch(r"/portal/thumb/(\d{1,12})", path):
+                    return self.thumb(int(m[1]))
+                if path.startswith("/portal/asset/"):
+                    return self.asset(unquote(path[14:]))
                 if path == "/portal" or path.startswith("/portal/"):
                     return self.show(path[7:].strip("/"))
                 self.reply(404, {"error": "not found"})
@@ -191,7 +201,7 @@ def make_handler(service: Service):
                 if perm and not self.access.can(perm):
                     raise Forbidden
                 if m := re.fullmatch(r"/portal/test/(ai|facebook|instagram|tiktok|youtube|muse|tts|telegram)", path):
-                    ok, message = settings.test_connection(service, m[1])
+                    ok, message = settings.check(service, m[1])
                     return self.reply(200, {"ok": ok, "message": message})
                 self.form(path, parse_qs(raw.decode(), keep_blank_values=True), perm)
             except Forbidden:
@@ -265,15 +275,17 @@ def make_handler(service: Service):
         def show(self, route):
             portal = Portal(service, self.access)
             query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-            pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": portal.schedule,
-                     "assets": portal.assets, "muse": portal.muse_page, "settings": portal.settings_form, "logs": portal.logs,
+            pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": lambda: portal.schedule(query.get("from", "")),
+                     "assets": portal.assets, "muse": portal.muse_page, "settings": portal.settings_form,
+                     "logs": lambda: portal.logs(*(query.get(k, "") for k in ("kind", "who", "days", "q"))),
                      "videos": lambda: portal.videos(query.get("status", ""), query.get("q", "")),
-                     "users": portal.users, "permissions": portal.permissions, "account": portal.account,
-                     "voices": lambda: portal.voice_list(*(query.get(k, "") for k in ("tab", "page", "gender", "q")))}
+                     "users": portal.users, "permissions": portal.users, "account": portal.account,
+                     "voices": lambda: portal.voice_list(*(query.get(k, "") for k in ("tab", "page", "gender", "q", "region"))),
+                     "review": lambda: portal.review(query.get("id", ""))}
             if m := re.fullmatch(r"video/(\d{1,12})", route):
                 try:
                     self.visible(int(m[1]))
-                    active, (title, body, refresh) = "videos", portal.detail(int(m[1]))
+                    active, (title, body, refresh) = "videos", portal.detail(int(m[1]), query.get("when", ""))
                 except Rejected as exc:
                     self.toast("error", str(exc))
                     return self.redirect("/portal/videos")
@@ -283,7 +295,7 @@ def make_handler(service: Service):
                 active, (title, body, refresh) = route, pages[route]()
             else:
                 return self.reply(404, {"error": "not found"})
-            self.render(active, title, body, refresh)
+            self.render("users" if active == "permissions" else active, title, body, refresh, portal=portal)
 
         def api(self, path, data):
             if path == "/api/ideas":
@@ -318,7 +330,8 @@ def make_handler(service: Service):
                 service.log("Đổi cấu hình")
                 done, target = "settings", "/portal/settings"
             elif path == "/portal/voices/choose":
-                service.choose_voice(first.get("voice", ""), first.get("owner", ""), first.get("name", ""))
+                service.choose_voice(first.get("voice", ""), first.get("owner", ""), first.get("name", ""),
+                                     first.get("preview", ""))
                 done = "voice"
                 target = "/portal/settings" if first.get("back") == "settings" else "/portal/voices?tab=mine"
             elif path == "/portal/muse/create":
@@ -328,8 +341,29 @@ def make_handler(service: Service):
                 background(service.muse_submit, content_id)
                 done, target = "muse", "/portal/muse"
             elif path == "/portal/ideas/add":
-                service.add_ideas(first.get("topics", ""), first.get("material", ""), me["id"])
+                made = service.add_ideas(first.get("topics", ""), first.get("material", ""), me["id"])
+                note = f"Đã thêm {len(made)} ý tưởng" if len(made) > 1 else None
                 done, target = "add", "/portal/ideas"
+            elif path == "/portal/ideas/write-all":
+                waiting = service.db.all("select * from content where status='idea' order by id")
+                claimed, reason = service.claim_many([c["id"] for c in waiting if self.access.on(perm, c)])
+                background(service.write_many, claimed)
+                note = f"AI đang viết {len(claimed)} ý tưởng" + (f". Dừng ở đó vì {reason}" if reason else "")
+                done, target = "write", "/portal/ideas"
+            elif path == "/portal/settings/auto":
+                value = "on" if first.get("auto") == "on" else "off"
+                settings.save(service, {"AUTO_GENERATE": value})
+                service.log("Đổi cấu hình: " + ("bật" if value == "on" else "tắt") + " tự viết kịch bản")
+                note = "Đã bật tự viết kịch bản" if value == "on" else "Đã tắt tự viết kịch bản"
+                done, target = "settings", "/portal/ideas"
+            elif path == "/portal/jobs/retry":
+                ids = [int(i) for i in data.get("job", [])[:100]]
+                jobs = [service.db.one("select content_id from job where id=?", i) for i in ids]
+                for job in filter(None, jobs):
+                    self.visible(job["content_id"], perm)
+                count = service.retry_failed(ids)
+                note = f"Đang đăng lại {count} bài, kết quả sẽ hiện trên trang này"
+                done, target = "job", first.get("back") if first.get("back") in BACK else "/portal/schedule"
             elif path == "/portal/assets/delete":
                 service.delete_asset(first.get("name", ""))
                 done, target = "delete", "/portal/assets"
@@ -341,7 +375,7 @@ def make_handler(service: Service):
                 changes = perms.save_matrix(service.db, set(data.get("perm", [])))
                 if changes:
                     service.log("Đổi quyền người dùng: " + "; ".join(changes))
-                done, target = "permissions", path
+                done, target = "permissions", "/portal/users"
             elif path == "/portal/users/add":
                 role = first.get("role", "")
                 name = auth.create(first.get("username", ""), first.get("name", ""), role, first.get("password", ""))
@@ -398,6 +432,8 @@ def make_handler(service: Service):
                     service.reject(cid, first.get("reason", "").replace("\r\n", "\n"))
                 else:
                     service.back_to_review(cid)
+                if first.get("back") == "review" and done in ("approve", "reject"):
+                    target = "/portal/review" if portal.pending() else "/portal/videos"
             elif m := re.fullmatch(r"/portal/job/(\d{1,12})/(now|reschedule|cancel|restore|published|retry|caption|confirm)", path):
                 job_id, action, done = int(m[1]), m[2], "job"
                 job = service.db.one("select content_id from job where id=?", job_id)
@@ -405,14 +441,21 @@ def make_handler(service: Service):
                     raise Rejected("không tìm thấy bài đăng")
                 self.visible(job["content_id"], perm)
                 if action == "caption":
-                    service.set_caption(job_id, first.get("caption", "").replace("\r\n", "\n"))
+                    for each in {job_id, *map(int, data.get("also", []))}:  # các kênh dùng chung caption
+                        twin = service.db.one("select content_id from job where id=?", each)
+                        if not twin or twin["content_id"] != job["content_id"]:
+                            raise Rejected("không tìm thấy bài đăng")
+                        service.set_caption(each, first.get("caption", "").replace("\r\n", "\n"))
                     done = "caption"
                 elif action == "confirm":
                     service.confirm_inbox(job_id)
                     done = "published"
                 elif action in ("published", "retry"):
-                    service.resolve(job_id, action)
-                    done, note = "published", portal.NOW_NOTE if action == "retry" else None
+                    when = None
+                    if action == "retry" and first.get("mode") == "schedule":
+                        when, note = portal.pick_time(first)
+                    service.resolve(job_id, action, when)
+                    done, note = "published", note or (portal.NOW_NOTE if action == "retry" else None)
                 elif action == "now":
                     service.job_action(job_id, action)
                     note = portal.NOW_NOTE
@@ -431,11 +474,40 @@ def make_handler(service: Service):
             self.redirect(target)
 
         def media(self, name):
-            if not re.fullmatch(r"[\w-]+\.mp4", name, re.ASCII):
-                return self.reply(404, {"error": "not found"})
             path = cfg.data / "media" / name
-            if not path.is_file():
+            if not re.fullmatch(r"[\w-]+\.mp4", name, re.ASCII) or not path.is_file():
                 return self.reply(404, {"error": "not found"})
+            self.send_file(path)
+
+        def static(self, name):
+            path = STATIC / name
+            if not re.fullmatch(r"[\w-]+\.(css|js|woff2|txt)", name, re.ASCII) or not path.is_file():
+                return self.reply(404, {"error": "not found"})
+            self.send_file(path, "public, max-age=31536000, immutable")  # tên kèm ?v= đổi theo nội dung
+
+        def thumb(self, content_id):
+            try:
+                name = self.visible(content_id)["video"]
+            except Rejected:
+                name = None
+            source = name and cfg.data / "media" / name
+            image = source and source.is_file() and video.thumb(cfg, source, name)
+            if not image:
+                return self.reply(404, {"error": "not found"})
+            self.send_file(image, "private, max-age=86400")
+
+        def asset(self, name):
+            """Ảnh thu nhỏ của tệp nền; ?full=1 để xem bản gốc."""
+            if not self.access.page("assets"):
+                raise Forbidden
+            source = next((p for p in video.assets(cfg) if p.name == name), None)
+            if source and urlsplit(self.path).query != "full=1":
+                source = video.thumb(cfg, source, "a-" + name)
+            if not source:
+                return self.reply(404, {"error": "not found"})
+            self.send_file(source, "private, max-age=3600")
+
+        def send_file(self, path, cache=""):
             size = path.stat().st_size
             start, end, code = 0, size - 1, 200
             if m := re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", "")):
@@ -443,20 +515,26 @@ def make_handler(service: Service):
                 if start > end:
                     return self.reply(416, "", "text/plain", [("Content-Range", f"bytes */{size}")])
             self.send_response(code)
-            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Type", TYPES[path.suffix.lower()])
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(end - start + 1))
+            if cache:
+                self.send_header("Cache-Control", cache)
             if code == 206:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
             if self.command == "HEAD":
                 return
-            with path.open("rb") as handle:
-                handle.seek(start)
-                if code == 200:
-                    shutil.copyfileobj(handle, self.wfile)
-                else:
-                    self.wfile.write(handle.read(end - start + 1))
+            try:
+                with path.open("rb") as handle:
+                    handle.seek(start)
+                    left = end - start + 1
+                    while left and (chunk := handle.read(min(left, 1 << 20))):
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+            except ConnectionError:  # trình duyệt chuyển trang khi ảnh, video đang tải
+                self.close_connection = True
 
     return Handler
 

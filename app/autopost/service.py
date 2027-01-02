@@ -131,8 +131,39 @@ class Service:
                              (content_id,)).rowcount:
                 raise Rejected("nội dung đang được xử lý, thử lại sau")
         if content["video"]:
-            (self.cfg.data / "media" / content["video"]).unlink(missing_ok=True)
+            self.drop_media(content["video"])
         self.log(f"Xóa nội dung #{content_id}: {content['topic']}")
+
+    def drop_media(self, name):
+        (self.cfg.data / "media" / name).unlink(missing_ok=True)
+        video.thumb_path(self.cfg, name).unlink(missing_ok=True)
+
+    def claim_many(self, ids):
+        """Giữ chỗ nhiều ý tưởng cho đến khi hết hạn mức ngày. Trả về (các mã đã giữ, lý do dừng)."""
+        claimed, reason = [], ""
+        for content_id in ids:
+            try:
+                self.claim_for_writing(content_id)
+            except Rejected as exc:
+                reason = str(exc)
+                if self.get(content_id)["status"] == "idea":  # hết hạn mức hoặc thiếu khóa: dừng hẳn
+                    break
+                continue
+            claimed.append(content_id)
+        if not claimed:
+            raise Rejected(reason or "không có ý tưởng nào đang chờ viết")
+        return claimed, reason
+
+    def write_many(self, ids):
+        """Viết lần lượt. AI lỗi (sai khóa, hết tiền, quá tải) thì dừng và trả các ý tưởng còn lại về hàng chờ."""
+        for done, content_id in enumerate(ids):
+            rest = ids[done:]
+            marks = ",".join("?" * len(rest))
+            # Gia hạn chỗ đã giữ, để lượt chạy định kỳ không lấy lại và viết trùng.
+            self.db.run(f"update content set scripted_at=? where status='scripting' and id in ({marks})", now(), *rest)
+            if self.write(content_id) is False:
+                self.db.run(f"update content set status='idea', scripted_at=null where status='scripting' and id in ({marks})", *rest)
+                return
 
     def claim_for_writing(self, content_id):
         """Giữ chỗ một ý tưởng cụ thể (bấm tay), vẫn trong trần chi phí ngày."""
@@ -156,7 +187,7 @@ class Service:
         return self.next_idea().get("id")
 
     def write(self, content_id):
-        """Gọi AI rồi dựng video. Chạy trong luồng nền."""
+        """Gọi AI rồi dựng video. Chạy trong luồng nền. Trả về False nếu gọi AI lỗi."""
         content = self.get(content_id)
         if content["status"] != "scripting":
             return
@@ -169,7 +200,7 @@ class Service:
                 self.log(f"AI lỗi tạm thời: {exc}", content_id, "error")
             else:
                 self.fail_content(content_id, str(exc))
-            return
+            return False
         except Rejected as exc:
             if self.get(content_id)["status"] == "scripting":
                 self.fail_content(content_id, str(exc))
@@ -228,7 +259,7 @@ class Service:
                 return
             self.db.update("content", content_id, video=name, status="review", error=None)
             if content["video"]:
-                (self.cfg.data / "media" / content["video"]).unlink(missing_ok=True)
+                self.drop_media(content["video"])
             self.announce(content_id)
 
     def announce(self, content_id):
@@ -464,8 +495,9 @@ class Service:
     def set_caption(self, job_id, caption):
         if error := caption_errors(caption):
             raise Rejected(error)
-        if not self.db.run("update job set caption=? where id=? and status='queued' and publish_sent=0 "
-                           "and platform_ref is null and locked_until<=?", caption, job_id, now()):
+        # Bài lỗi cũng sửa được: Đăng lại sẽ tải lên từ đầu với caption mới.
+        if not self.db.run("update job set caption=? where id=? and locked_until<=? and (status='failed' "
+                           "or status='queued' and publish_sent=0 and platform_ref is null)", caption, job_id, now()):
             raise Rejected("bài đã gửi lên nền tảng, không sửa caption được")
 
     def confirm_inbox(self, job_id):
@@ -543,9 +575,10 @@ class Service:
         if not target:
             raise Rejected("không tìm thấy file")
         target.unlink()
+        video.thumb_path(self.cfg, "a-" + name).unlink(missing_ok=True)
         self.log(f"Xóa ảnh nền: {name}")
 
-    def choose_voice(self, voice_id, owner="", name=""):
+    def choose_voice(self, voice_id, owner="", name="", preview=""):
         """Chọn giọng đọc; giọng thư viện được thêm vào tài khoản trước."""
         if not self.cfg.tts_key:
             raise Rejected("chưa nhập ElevenLabs API key")
@@ -560,22 +593,40 @@ class Service:
                                f"Chi tiết ở Nhật ký") from None
         if settings.save(self, {"TTS_VOICE_ID": voice_id}):
             raise Rejected("mã giọng không đúng định dạng")
+        if name:
+            voices.remember(self.db, voice_id, name[:90], voices.safe_url(self.cfg, preview))
         self.log(f"Chọn giọng đọc: {name or voice_id}")
 
-    def resolve(self, job_id, action):
-        """Người quyết định cho job needs_check hoặc failed."""
+    def resolve(self, job_id, action, when=None):
+        """Người quyết định cho job needs_check hoặc failed. when: giờ đăng lại, None là ngay."""
         job = self.db.one("select * from job where id=?", job_id)
-        if not job or job["status"] not in ("needs_check", "failed"):
-            raise Rejected("job không cần xử lý")
+        open_job = "where id=? and status in ('needs_check','failed')"  # bấm hai lần thì lần sau không có tác dụng
         if action == "published":
-            self.db.update("job", job_id, status="published", done_at=now(), error=None)
+            done = self.db.run(f"update job set status='published', done_at=?, error=null {open_job}", now(), job_id)
         elif action == "retry":
-            self.db.update("job", job_id, status="queued", platform_ref=None, publish_sent=0, scheduled_at=now(),
-                           attempts=0, next_at=0, started_at=None, error=None)
-            self.wake.set()
+            done = self.db.run("update job set status='queued', platform_ref=null, publish_sent=0, scheduled_at=?, attempts=0, "
+                               f"next_at=0, started_at=null, error=null {open_job}", when or now(), job_id)
         else:
             raise Rejected("thao tác không hợp lệ")
+        if not job or not done:
+            raise Rejected("job không cần xử lý")
+        if action == "retry":
+            self.wake.set()
         self.log(f"{job['platform']}: người dùng chọn {action}", job["content_id"])
+
+    def retry_failed(self, job_ids):
+        """Đăng lại nhiều bài một lúc. Chỉ nhận bài lỗi rõ ràng; bài cần kiểm tra phải xem từng bài."""
+        done = 0
+        for job_id in job_ids:
+            if self.db.one("select 1 from job where id=? and status='failed'", job_id):
+                try:
+                    self.resolve(job_id, "retry")
+                    done += 1
+                except Rejected:  # người khác vừa xử lý
+                    pass
+        if not done:
+            raise Rejected("không còn bài nào cần đăng lại")
+        return done
 
     # --- đăng ---
 

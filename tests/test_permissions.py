@@ -283,7 +283,7 @@ class AccessControlTest(PermissionBase):
         self.do("lan", "/portal/ideas/add", {"topics": "a"})
         idea = self.svc.db.one("select max(id) n from content")["n"]
         editable = [k for k, v in perms.PERMS.items() if v[4]]
-        pages = ["", "/ideas", "/videos", "/schedule", "/assets", "/muse", "/account"]
+        pages = ["", "/ideas", "/videos", "/schedule", "/assets", "/muse", "/account", "/review"]
         pages += [f"/video/{i}" for i in (review, approved, rejected, failed, idea)]
         for on in [[], editable] + [[k] for k in editable]:
             perms.save_matrix(self.svc.db, set(on))
@@ -299,7 +299,7 @@ class AccessControlTest(PermissionBase):
                     need = perms.required(action)
                     self.assertTrue(need is None or access.can(need), f"{on} {page}: {action}")
                 for href in re.findall(r'href="/portal/?([^"#?]*)', body):
-                    if not href.startswith("video/"):
+                    if not href.startswith(("video/", "static/")):
                         self.assertTrue(access.page(href), f"{on} {page}: {href}")
 
     def test_tc23_locked_rows_of_the_matrix_cannot_be_granted(self):
@@ -340,7 +340,7 @@ class AccountTest(PermissionBase):
         self.assertEqual(self.svc.db.all("select * from content"), [])
         page = self.see("lan", "/portal/account")
         self.assertIn("mật khẩu tạm", page)
-        self.assertEqual(re.findall(r'href="(/portal/[^"]+)"', page), ["/portal/account"])
+        self.assertEqual(set(re.findall(r'href="(/portal/(?!static/)[^"]+)"', page)), {"/portal/account"})
         for old, new, again in (("sai", SECRET, SECRET), (TEMP, "ngan", "ngan"), (TEMP, SECRET, SECRET + "x"), (TEMP, TEMP, TEMP),
                                 (TEMP, "x" * 129, "x" * 129)):
             self.do("lan", "/portal/account/password", {"old": old, "new": new, "again": again})

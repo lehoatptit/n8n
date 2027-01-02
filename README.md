@@ -16,6 +16,7 @@ AI viết kịch bản, hệ thống tạo giọng đọc và dựng video dọc
 8. [Test case phân quyền](docs/08-test-case-phan-quyen.md)
 9. [Đăng ngay và đăng theo lịch](docs/09-dang-ngay-va-len-lich.md)
 10. [Test case đăng bài](docs/10-test-case-dang-bai.md)
+11. [Test case giao diện mới](docs/11-test-case-giao-dien.md)
 
 ## Thư mục
 

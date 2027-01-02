@@ -1,10 +1,12 @@
 """Giọng đọc, dựng video bằng FFmpeg và kiểm tra chuẩn video."""
 import json
+import os
 import secrets
 import shutil
 import subprocess
 import tempfile
 import textwrap
+import threading
 from fractions import Fraction
 from pathlib import Path
 
@@ -76,6 +78,35 @@ def assets(cfg):
     if not folder.is_dir():
         return []
     return sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGES | CLIPS)
+
+
+THUMB_LOCK = threading.Lock()  # mở trang có nhiều video cũng chỉ chạy một FFmpeg
+
+
+def thumb_path(cfg, name):
+    return cfg.data / "thumbs" / (name + ".jpg")
+
+
+def thumb(cfg, source, name):
+    """Ảnh thu nhỏ, tạo ở lần xem đầu rồi giữ lại. None nếu không đọc được file."""
+    target = thumb_path(cfg, name)
+    if target.is_file():
+        return target
+    with THUMB_LOCK:
+        if target.is_file():
+            return target
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = target.with_suffix(".tmp.jpg")
+        try:
+            for seek in ([] if source.suffix.lower() in IMAGES else ["-ss", "0.5"], []):
+                run([cfg.ffmpeg, "-y", "-v", "error", *seek, "-i", str(source), "-frames:v", "1",
+                     "-vf", "scale=w=480:h=-2", "-q:v", "4", str(temp)])
+                if temp.is_file():  # clip ngắn hơn 0,5 giây không ra hình: lấy khung đầu
+                    os.replace(temp, target)
+                    return target
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            temp.unlink(missing_ok=True)
+    return None
 
 
 def subtitle_filters(work, scene_index, text):
