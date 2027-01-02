@@ -126,7 +126,15 @@ Thêm chức năng mới: khai báo đường dẫn trong `perms.py`. Đường 
 
 ### Triển khai
 
-Sao lưu thư mục dữ liệu, rồi `docker compose up -d --build app`. Không cần sửa `.env` hay nginx. Nếu phải quay về bản cũ, xóa bảng phiên trước (`delete from session`), vì bản cũ coi mọi phiên là quản trị viên.
+Trên máy chủ, script tự tìm ứng dụng ở cổng 8010, sao lưu, cập nhật, và quay lại bản cũ nếu bản mới không chạy được. Không cần sửa `.env` hay nginx.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lehoatptit/n8n/main/deploy/update.sh -o /root/autopost-update.sh
+bash /root/autopost-update.sh            # cập nhật
+bash /root/autopost-update.sh rollback   # quay về bản trước, khi cần
+```
+
+Quay về bản cũ giữ nguyên dữ liệu nhưng đăng xuất mọi người, vì bản cũ coi mọi phiên là quản trị viên.
 
 ## 7. Giới hạn đã biết
 
