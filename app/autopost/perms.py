@@ -25,14 +25,14 @@ ROLES = {"admin": "Quản trị viên", "user": "Người dùng"}
 ADMIN_ONLY = "users.manage"  # đường dẫn chưa khai báo thì chỉ quản trị viên gọi được
 
 # Trang xem: cần một trong các quyền; rỗng = ai đăng nhập cũng xem được (dữ liệu vẫn lọc theo chủ).
-PAGE_PERMS = {"": (), "videos": (), "schedule": (), "account": (),
+PAGE_PERMS = {"": (), "videos": (), "clips": (), "schedule": (), "account": (),
               "ideas": ("content.create", "content.produce"), "muse": ("muse.create",), "muse/voices": ("muse.create",),
               "assets": ("assets.upload", "assets.delete"), "voices": ("settings.manage",),
               "settings": ("settings.manage",), "lipsync": ("settings.manage",),
               "logs": ("logs.view",),
               "review": ("content.approve",), "users": ("users.manage",), "permissions": ("users.manage",)}
 VIDEO_PERMS = {"update": "content.create", "write": "content.produce", "script": "content.produce",
-               "retry": "content.produce", "delete": "content.delete", "rename": "content.create",
+               "retry": "content.produce", "delete": "content.delete", "rename": "content.create", "drop": "content.delete",
                "lipsync": "muse.create", "version": "muse.create",
                **dict.fromkeys(("approve", "reject", "restore", "back", "platforms"), "content.approve")}
 OWN_ONLY = ("content.create", "content.produce", "content.delete", "muse.create")

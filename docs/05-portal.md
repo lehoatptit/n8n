@@ -11,6 +11,7 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 | Tổng quan | `/portal` | Lỗi bằng tiếng Việt kèm nút đăng lại, 5 bước sản xuất có ảnh video, bài sắp đăng, kênh đăng, việc còn thiếu |
 | Ý tưởng | `/portal/ideas` | Thêm (một hoặc nhiều dòng), sửa, xóa; viết từng ý hoặc viết tất cả; bật tắt tự viết |
 | Video | `/portal/videos` | Lọc theo trạng thái, tìm, tải video dựng sẵn; duyệt hoặc đăng lại ngay trên từng video |
+| Cảnh quay | `/portal/clips` | Clip MUSE đã quay và các bản khớp miệng: xem, tìm, tải về, dung lượng, xóa bản khớp miệng không dùng |
 | Duyệt nhanh | `/portal/review` | Xem toàn màn hình từng video chờ duyệt, duyệt hoặc từ chối rồi sang video kế (chủ yếu cho điện thoại) |
 | Chi tiết | `/portal/video/<id>` | Xem, đổi tên, khớp miệng ([chi tiết](06-muse-youtube.md)), sửa lời đọc, duyệt, lên lịch, từ chối, xử lý lỗi, quản lý bài đăng |
 | Lịch đăng | `/portal/schedule` | Lịch 7 ngày, kéo để đổi ngày, cột video chờ duyệt; đăng ngay, đăng theo lịch, hủy, khôi phục ([chi tiết](09-dang-ngay-va-len-lich.md)) |
@@ -21,6 +22,17 @@ Người vận hành làm mọi việc hằng ngày tại `/portal`, không cầ
 | Nhật ký | `/portal/logs` | Ai làm gì, lỗi gì, lúc nào; gộp lỗi trùng, lọc, sao chép phản hồi gốc |
 | Thành viên | `/portal/users` (`/portal/permissions` mở cùng trang) | Tạo, khóa, đổi vai trò, đặt lại mật khẩu; công tắc quyền của vai trò Người dùng |
 | Tài khoản | `/portal/account` | Đổi mật khẩu của mình |
+
+### Menu
+
+Nút **Tạo video** ở đầu menu, rồi Tổng quan và bốn nhóm: **Sáng tạo**, **Thư viện**, **Xuất bản**, **Quản trị**. Mục nào không có quyền thì không hiện.
+Điện thoại: thanh dưới có Tổng quan, Video, Tạo video, Lịch đăng, Thêm. Người không có quyền tạo video MUSE thấy Ý tưởng thay cho Tạo video.
+
+| Mã | Quy tắc |
+|---|---|
+| BR89 | Cho đến khi có Dự án video, nút Tạo video mở trang Video MUSE; Video MUSE và Thử khớp miệng vẫn nằm trong menu |
+| BR90 | Trang Cảnh quay chỉ hiện clip của nội dung người đó được xem |
+| BR91 | Chỉ xóa được bản khớp miệng không dùng, cần quyền xóa nội dung. Bản gốc chỉ mất khi xóa video |
 
 ## 3. Luồng chính
 
