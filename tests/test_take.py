@@ -200,6 +200,42 @@ class TakeTest(Base):
         self.assertFalse(any((self.dir / "media" / f).exists() for f in files))
         self.assertEqual(self.svc.db.one("select count(*) n from take where kind='lipsync'")["n"], 2)  # vẫn tính hạn mức
 
+    def test_clip_library(self):
+        self.assertIn("Chưa có clip nào", self.view("/portal/clips"))
+        cid = self.waiting()
+        self.svc.db.update("content", cid, title="Canh <b>chua")
+        slides = self.waiting("anh.mp4", {"scenes": [{"voiceover": "a"}], "captions": {}})
+        self.svc.db.update("content", slides, title="Không phải MUSE")
+        page = self.view("/portal/clips")
+        self.assertIn("1 clip.", page)
+        self.assertIn("Canh &lt;b&gt;chua", page)
+        self.assertNotIn("Không phải MUSE", page)
+        done = self.synced(cid)
+        page = self.view("/portal/clips")
+        self.assertIn("2 clip.", page)
+        self.assertEqual(page.count(f'action="/portal/video/{cid}/drop"'), 1)
+        self.assertIn("Không có clip nào khớp", self.view("/portal/clips?q=xyz"))
+        original = self.takes.versions(cid)[0]
+        self.takes.use(cid, done["id"])
+        for bad in ((cid, done["id"]), (cid, original["id"]), (slides, done["id"])):  # đang dùng, bản gốc, của video khác
+            with self.assertRaises(Rejected):
+                self.takes.drop(*bad)
+        self.takes.use(cid, original["id"])
+        self.post(f"/portal/video/{cid}/drop", {"take": done["id"]})
+        self.assertFalse((self.dir / "media" / done["file"]).exists())
+        self.assertTrue((self.dir / "media" / "goc.mp4").exists())
+        with self.assertRaises(Rejected):
+            self.takes.use(cid, done["id"])
+        self.assertIn("1 clip.", self.view("/portal/clips"))
+
+    def test_menu_groups(self):
+        menu = self.view("/portal").split('<nav aria-label="Menu chính">')[1].split("</nav>")[0]
+        import re
+        self.assertEqual(re.findall(r"<h3>(.*?)</h3>", menu), ["Sáng tạo", "Thư viện", "Xuất bản", "Quản trị"])
+        self.assertEqual(re.findall(r'href="(/portal[^"]*)"', menu)[:-1],
+                         ["/portal/muse", "/portal"] + [f"/portal/{x}" for x in (
+                             "muse", "ideas", "videos", "clips", "assets", "voices", "schedule", "settings", "lipsync", "logs", "users")])
+
     def test_lipsync_guards(self):
         cid = self.waiting()
         sound = self.ask(line="Xin chào")[1]["id"]

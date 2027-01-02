@@ -411,11 +411,11 @@ class PortalTest(Base):
         import re
         self.approved(["facebook"], at=now() + 3600)
         self.svc.add_idea("ý")
-        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/schedule", "/portal/assets", "/portal/voices", "/portal/muse", "/portal/muse/voices",
+        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/clips", "/portal/schedule", "/portal/assets", "/portal/voices", "/portal/muse", "/portal/muse/voices",
                  "/portal/lipsync", "/portal/settings", "/portal/logs", "/portal/users", "/portal/permissions", "/portal/account", "/portal/video/1", "/portal/video/2", "/portal/review"]
-        routes = re.compile(r"/portal(/(static/[a-z]+\.css|review|ideas|muse(/voices)?|lipsync|videos|schedule|assets|voices|settings|logs|users|permissions|account|video/\d+))?")
+        routes = re.compile(r"/portal(/(static/[a-z]+\.css|review|ideas|muse(/voices)?|lipsync|videos|clips|schedule|assets|voices|settings|logs|users|permissions|account|video/\d+))?")
         posts = re.compile(r"/portal/(settings(/auto)?|logout|permissions|users/add|ideas/(add|write-all)|jobs/retry|assets/delete|voices/choose|muse/(create|choose)|lipsync/(voice|muse|latentsync|delete|choose)|video/\d+/(write|delete|update|retry|"
-                           r"script|approve|reject|back|restore|platforms|rename|lipsync|version)|job/\d+/(now|reschedule|cancel|restore|"
+                           r"script|approve|reject|back|restore|platforms|rename|lipsync|version|drop)|job/\d+/(now|reschedule|cancel|restore|"
                            r"published|retry|caption|confirm))")
         for path in pages:
             page = self.view(path)

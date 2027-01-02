@@ -7,6 +7,7 @@ VERSION = hashlib.sha256(b"".join((STATIC / n).read_bytes() for n in ("fonts.css
 
 ICONS = {
     "home": "M3 10.5l9-7.5 9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM9 21v-7h6v7",
+    "camera": "M3 7h11v10H3zM14 11l7-4v10l-7-4z",
     "bulb": "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z",
     "film": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v18M16 3v18M3 8h5M3 16h5M16 8h5M16 16h5M8 12h8",
     "calendar": "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 2v5M16 2v5",
@@ -55,7 +56,7 @@ SHELL = f"""<!doctype html><html lang="vi"><head><meta charset="utf-8">
 <link rel="stylesheet" href="/portal/static/fonts.css?v={VERSION}"><link rel="stylesheet" href="/portal/static/portal.css?v={VERSION}">
 <script src="/portal/static/portal.js?v={VERSION}" defer></script>
 </head><body__REFRESH____CLASS__>__TOAST__
-<div class="layout"><aside id="menu"><a class="brand" href="/portal"><i>{icon("play")}</i><b>Oneplatform</b></a><nav>__NAV__</nav></aside>
+<div class="layout"><aside id="menu"><a class="brand" href="/portal"><i>{icon("play")}</i><b>Oneplatform</b></a><nav aria-label="Menu chính">__NAV__</nav></aside>
 <main>__HEAD__
 __BODY__</main></div>
 __TABBAR__

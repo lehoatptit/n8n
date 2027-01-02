@@ -27,11 +27,13 @@ PRODUCING = ("scripting", "rendering", "rendering_import", *MAKING)
 BUSY = ("scripting", "rendering", "working", *MAKING)
 # Phần việc đã xong khi đang sản xuất, theo bước (không phải thời gian còn lại).
 PROGRESS = {"scripting": 30, "rendering": 65, "rendering_import": 50, "muse_wait": 10, "muse_sending": 20, "muse_running": 60}
-NAV = [("", [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("muse", "Video MUSE", "spark"),
-             ("videos", "Video", "film"), ("schedule", "Lịch đăng", "calendar")]),
-       ("Tư liệu", [("assets", "Ảnh nền", "image"), ("voices", "Giọng đọc", "mic")]),
+CREATE = ("muse", "Tạo video", "plus")  # nút chính; đến giai đoạn 3 sẽ mở dự án mới
+NAV = [("", [("", "Tổng quan", "home")]),
+       ("Sáng tạo", [("muse", "Video MUSE", "spark"), ("ideas", "Ý tưởng", "bulb")]),
+       ("Thư viện", [("videos", "Video", "film"), ("clips", "Cảnh quay", "camera"), ("assets", "Ảnh nền", "image"), ("voices", "Giọng đọc", "mic")]),
+       ("Xuất bản", [("schedule", "Lịch đăng", "calendar")]),
        ("Quản trị", [("settings", "Cấu hình", "gear"), ("lipsync", "Thử khớp miệng", "mic"), ("logs", "Nhật ký", "list"), ("users", "Thành viên", "users")])]
-TABBAR = [("", "Tổng quan", "home"), ("ideas", "Ý tưởng", "bulb"), ("videos", "Video", "film"), ("schedule", "Lịch đăng", "calendar")]
+TABBAR = [("", "Tổng quan", "home"), ("videos", "Video", "film"), CREATE, ("schedule", "Lịch đăng", "calendar")]
 PLATFORMS = ("facebook", "instagram", "tiktok", "youtube")
 NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
 MARKS = {"facebook": "f", "instagram": "Ig", "tiktok": "Tk", "youtube": "Yt"}
@@ -125,6 +127,10 @@ def avatar(name, seed):
 
 def script_of(content):
     return json.loads(content["script"]) if content["script"] else {}
+
+
+def megabytes(size):
+    return f"{size / 1e6:.1f} MB".replace(".", ",")
 
 
 def title_of(c):
@@ -263,7 +269,10 @@ class Portal:
             here = ' class="here" aria-current="page"' if key == active else ""
             return f'<a{here} href="/portal{"/" + key if key else ""}">{icon(symbol)}<{tag}>{name}</{tag}>{mark}</a>'
 
-        nav = ""
+        create = shown(CREATE[0])
+        nav = f'<a class="create" href="/portal/{CREATE[0]}">{icon(CREATE[2])}<span>{CREATE[1]}</span></a>' if create else ""
+        # Thanh dưới luôn có lối tạo nội dung: người không có quyền MUSE thấy Ý tưởng ở chỗ đó.
+        tabbar = TABBAR if create else [("ideas", "Ý tưởng", "bulb") if entry == CREATE else entry for entry in TABBAR]
         for group, entries in NAV:
             links = "".join(item(*entry) for entry in entries if shown(entry[0]))
             nav += (f"<h3>{group}</h3>" if group and links else "") + links
@@ -276,7 +285,7 @@ class Portal:
                     f'{item("account", "Tài khoản", "user")}<form method="post" action="/portal/logout"><button>{icon("exit")}Đăng xuất</button></form>'
                     '</div></details>')
         tabs = "" if locked or self.bare else (
-            '<div class="tabbar">' + "".join(item(*entry) for entry in TABBAR if shown(entry[0]))
+            '<div class="tabbar">' + "".join(item(*entry) for entry in tabbar if shown(entry[0]))
             + f'<a href="#menu" data-menu>{icon("menu")}<span>Thêm</span></a></div>')
         face = f'<a class="face" href="/portal/account" aria-label="Tài khoản">{avatar(user["name"], 0)}</a>' if user else ""
         head = "" if self.bare else (
@@ -500,6 +509,47 @@ class Portal:
                       '<div class="row end"><button type="button" class="btn" data-close>Đóng</button>'
                       '<button class="btn primary">Tải lên</button></div></form></dialog>')
         return "Video", f'<nav class="tabs">{tabs}</nav>{grid}{upload}', any(state in BUSY for _, _, state in found[:48])
+
+    def clips(self, q=""):
+        """Mọi clip MUSE đã quay: bản gốc và các bản khớp miệng, kèm dung lượng."""
+        self.heading, self.sub = "Cảnh quay", "Clip MUSE đã quay và các bản khớp miệng"
+        versions, needle, found, total = {}, q.strip().lower(), [], 0
+        for v in self.db.all("select t.*, s.voice voice_name from take t left join take s on s.id=t.sound_id "
+                             "where t.kind!='voice' and t.status='done' order by t.id"):
+            versions.setdefault(v["content_id"], []).append(v)
+        for c, _, _ in self.contents():
+            if c["video"] and "muse" in script_of(c):
+                for v in versions.get(c["id"]) or [{"id": 0, "kind": "original", "file": c["video"]}]:
+                    path = self.cfg.data / "media" / v["file"]
+                    size = path.stat().st_size if path.is_file() else 0
+                    total += size
+                    if size and needle in f"{title_of(c)} {c['material']}".lower():
+                        found.append((c, v, size))
+        self.tools = (f'<form method="get" action="/portal/clips" class="search">{icon("search")}<input type="search" name="q" value="{esc(q)}" '
+                      'placeholder="Tìm theo tên, mô tả" aria-label="Tìm theo tên hoặc mô tả"></form>')
+        if not found:
+            if needle:
+                return "Cảnh quay", empty("Không có clip nào khớp."), False
+            make = ("/portal/muse", "Tạo video") if self.access.page("muse") else ()
+            return "Cảnh quay", empty("Chưa có clip nào. Video MUSE quay xong sẽ hiện ở đây.", *make), False
+        tiles = "".join(self.clip_tile(*x) for x in found[:48])
+        note = f"{len(found)} clip" + (f", đang hiện 48. Tìm theo tên để thấy clip cũ hơn" if len(found) > 48 else "")
+        return "Cảnh quay", (f'<p class="muted count">{note}. Tổng dung lượng {megabytes(total)}.</p><div class="tiles clips">{tiles}</div>'
+                             '<dialog id="view"><div></div><div class="row end"><button type="button" class="btn" data-close>Đóng</button></div></dialog>'), False
+
+    def clip_tile(self, c, v, size):
+        original, src = v["kind"] == "original", f"/media/{esc(v['file'])}"
+        name = "Bản gốc" if original else f"Khớp miệng, giọng {esc(v['voice_name'])}"
+        used = dot("Đang dùng", "ok") if v["file"] == c["video"] else ""
+        remove = ""
+        if not original and not used and self.access.on("content.delete", c):
+            remove = button(f"/portal/video/{c['id']}/drop", "Xóa", "danger", "Xóa hẳn bản khớp miệng này? Đã trả phí, muốn có lại phải làm lại.",
+                            f'<input type="hidden" name="take" value="{v["id"]}">')
+        seconds = take.secs(self.service.clip_seconds(v["file"]))
+        return (f'<article class="tile"><button type="button" class="clip" data-view="{src}" data-kind="clip" data-sound aria-label="Xem {esc(title_of(c))}, {name}">'
+                f'{self.thumb(c, "", icon("play"))}</button>{self.link(c["id"], title_of(c))}<small>{name}</small>'
+                f'<small>{seconds} giây · {megabytes(size)}</small><div class="row">{used or dot("Không dùng")}</div>'
+                f'<div class="row"><a class="btn" href="{src}" download="canh-{c["id"]}.mp4">{icon("download")}Tải về</a>{remove}</div></article>')
 
     def tile(self, c, jobs, state, failed_at):
         href, action, note = f"/portal/video/{c['id']}", "", f"Tạo {self.when(c['created_at'])}"
