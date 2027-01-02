@@ -177,6 +177,22 @@ class BusinessFlowTest(PermissionBase):
             self.assertEqual(self.do("lan", f"/portal/video/{other}/{action}", {"topic": "x", "voiceover": "x"}), 403, action)
         self.assertEqual(self.snapshot(), before)
 
+    def test_project_only_for_its_owner(self):
+        self.member("lan"), self.member("minh")
+        self.grant("muse.create", "content.view_all")
+        self.do("minh", "/portal/projects/add", {"idea": "Bí mật của Minh", "do": "blank"})
+        self.assertIn("Bí mật của Minh", self.see("minh", "/portal/projects"))
+        self.assertNotIn("Bí mật của Minh", self.see("lan", "/portal/projects"))
+        for path in ("/portal/project/1", "/portal/project/1/voices?cast=1"):
+            self.assertEqual(self.req("lan", "GET", path)[0], 303)
+            self.assertIn("không tìm thấy dự án", self.said("lan"))
+        before = self.svc.db.all("select * from project"), self.svc.db.all("select * from scene")
+        for action in ("save", "voice", "speak", "stretch", "delete"):
+            self.do("lan", f"/portal/project/1/{action}", {"name": "x", "do": "add"})
+            self.assertIn("không tìm thấy dự án", self.said("lan"), action)
+        self.assertEqual(self.do("lan", "/portal/project/1/autosave", {"name": "x"}), 400)
+        self.assertEqual((self.svc.db.all("select * from project"), self.svc.db.all("select * from scene")), before)
+
     def test_lipsync_only_on_own_video(self):
         self.member("lan"), self.member("minh")
         mine, other = self.review("lan"), self.review("minh")
@@ -256,6 +272,7 @@ class BusinessFlowTest(PermissionBase):
 
 class AccessControlTest(PermissionBase):
     POSTS = ["/portal/settings", "/portal/voices/choose", "/portal/muse/create", "/portal/muse/choose", "/portal/muse/voice", "/portal/assets/delete", "/portal/permissions",
+             "/portal/projects/add", *(f"/portal/project/1/{a}" for a in ("save", "autosave", "voice", "speak", "stretch", "delete")),
              "/portal/users/add", "/portal/users/1/role", "/portal/users/2/role", "/portal/users/2/lock", "/portal/users/2/unlock",
              "/portal/users/2/password", "/portal/test/ai", "/portal/test/fal", "/portal/test/telegram", "/portal/chua-khai-bao"]
 

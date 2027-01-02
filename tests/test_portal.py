@@ -411,10 +411,13 @@ class PortalTest(Base):
         import re
         self.approved(["facebook"], at=now() + 3600)
         self.svc.add_idea("ý")
-        pages = ["/portal", "/portal/ideas", "/portal/videos", "/portal/clips", "/portal/schedule", "/portal/assets", "/portal/voices", "/portal/muse", "/portal/muse/voices",
+        project = self.svc.projects.create("ý", 1)
+        self.svc.projects.add_scene(project)
+        self.svc.projects.add_cast(project)
+        pages = ["/portal/projects", "/portal/project/1", "/portal/project/1?step=2", "/portal/project/1/voices?cast=1", "/portal", "/portal/ideas", "/portal/videos", "/portal/clips", "/portal/schedule", "/portal/assets", "/portal/voices", "/portal/muse", "/portal/muse/voices",
                  "/portal/lipsync", "/portal/settings", "/portal/logs", "/portal/users", "/portal/permissions", "/portal/account", "/portal/video/1", "/portal/video/2", "/portal/review"]
-        routes = re.compile(r"/portal(/(static/[a-z]+\.css|review|ideas|muse(/voices)?|lipsync|videos|clips|schedule|assets|voices|settings|logs|users|permissions|account|video/\d+))?")
-        posts = re.compile(r"/portal/(settings(/auto)?|logout|permissions|users/add|ideas/(add|write-all)|jobs/retry|assets/delete|voices/choose|muse/(create|choose)|lipsync/(voice|muse|latentsync|delete|choose)|video/\d+/(write|delete|update|retry|"
+        routes = re.compile(r"/portal(/(static/[a-z]+\.css|review|ideas|projects|project/\d+(/voices)?|muse(/voices)?|lipsync|videos|clips|schedule|assets|voices|settings|logs|users|permissions|account|video/\d+))?")
+        posts = re.compile(r"/portal/(settings(/auto)?|logout|projects/add|project/\d+/(save|voice|speak|stretch|delete)|permissions|users/add|ideas/(add|write-all)|jobs/retry|assets/delete|voices/choose|muse/(create|choose)|lipsync/(voice|muse|latentsync|delete|choose)|video/\d+/(write|delete|update|retry|"
                            r"script|approve|reject|back|restore|platforms|rename|lipsync|version|drop)|job/\d+/(now|reschedule|cancel|restore|"
                            r"published|retry|caption|confirm))")
         for path in pages:

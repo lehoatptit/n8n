@@ -357,6 +357,55 @@ if (picker) {
   });
 }
 
+// --- dự án video: tự lưu kịch bản, danh sách giọng nằm ngay trong trang ---
+const story = $('#story');
+if (story) {
+  const state = $('[data-state]');
+  let timer = 0, queue = Promise.resolve(true);
+  const save = () => {
+    clearTimeout(timer); timer = 0; dirty = false;
+    const body = new URLSearchParams(new FormData(story));
+    return queue = queue.then(async () => {
+      state.textContent = 'Đang lưu…';
+      try {
+        const r = await fetch(story.dataset.save, {method: 'POST', body}), d = await r.json();
+        if (!r.ok) throw new Error(d.error);
+        for (const [key, text] of Object.entries(d)) $$(`[data-sum=${key}]`).forEach(x => x.textContent = text);
+        state.textContent = 'Đã lưu'; return true;
+      } catch (error) { dirty = true; state.textContent = 'Chưa lưu được'; toast('error', error instanceof TypeError ? 'Không gọi được máy chủ, nội dung chưa được lưu' : error.message); return false; }
+    });
+  };
+  story.addEventListener('input', e => {
+    const name = e.target.name || '', cast = name.match(/^cast_(\d+)_name$/);
+    if (cast) $$(`.speaker option[value="${cast[1]}"]`, story).forEach(o => o.textContent = e.target.value || 'Chưa đặt tên');
+    if (name.endsWith('_cast')) e.target.className = 'speaker k' + (e.target.selectedIndex - 1);
+    state.textContent = ''; clearTimeout(timer); timer = setTimeout(save, 800);
+  });
+  story.addEventListener('submit', e => { if (!e.defaultPrevented) { clearTimeout(timer); timer = 0; } });
+  document.addEventListener('click', async e => {  // chuyển trang khi chưa kịp lưu: lưu xong rồi đi
+    const a = e.target.closest('a[href^="/"]');
+    if (!a || !timer || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault(); if (await save()) location.href = a.href;
+  });
+  addEventListener('pagehide', () => { if (timer) navigator.sendBeacon(story.dataset.save, new URLSearchParams(new FormData(story))); });
+}
+const side = $('[data-voices]');
+if (side) {
+  const load = async url => {
+    side.setAttribute('aria-busy', 'true');
+    try {
+      const part = new DOMParser().parseFromString(await (await fetch(url)).text(), 'text/html').getElementById('voice-picker');
+      if (!part) throw new Error();
+      audio.pause(); side.replaceChildren(part);
+    } catch { side.textContent = 'Không tải được danh sách giọng. Hãy tải lại trang.'; }
+    side.removeAttribute('aria-busy');
+  };
+  const path = new URL(side.dataset.voices, location.href).pathname;
+  side.addEventListener('click', e => { const a = e.target.closest(`a[href^="${path}"]`); if (a) { e.preventDefault(); load(a.href); } });
+  side.addEventListener('submit', e => { if (e.target.method === 'get') { e.preventDefault(); load(path + '?' + new URLSearchParams(new FormData(e.target))); } });
+  load(side.dataset.voices);
+}
+
 // --- duyệt toàn màn hình ---
 const reel = $('.reel');
 if (reel) {

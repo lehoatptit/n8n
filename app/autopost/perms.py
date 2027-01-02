@@ -26,7 +26,7 @@ ADMIN_ONLY = "users.manage"  # đường dẫn chưa khai báo thì chỉ quản
 
 # Trang xem: cần một trong các quyền; rỗng = ai đăng nhập cũng xem được (dữ liệu vẫn lọc theo chủ).
 PAGE_PERMS = {"": (), "videos": (), "clips": (), "schedule": (), "account": (),
-              "ideas": ("content.create", "content.produce"), "muse": ("muse.create",), "muse/voices": ("muse.create",),
+              "ideas": ("content.create", "content.produce"), "muse": ("muse.create",), "muse/voices": ("muse.create",), "projects": ("muse.create",),
               "assets": ("assets.upload", "assets.delete"), "voices": ("settings.manage",),
               "settings": ("settings.manage",), "lipsync": ("settings.manage",),
               "logs": ("logs.view",),
@@ -41,7 +41,7 @@ POST_PERMS = {"/portal/ideas/add": "content.create", "/portal/ideas/write-all": 
               "/portal/upload/video": "content.create",
               "/portal/upload/asset": "assets.upload", "/portal/assets/delete": "assets.delete",
               "/portal/muse/create": "muse.create", "/portal/muse/caption": "muse.create",
-              "/portal/muse/voice": "muse.create", "/portal/muse/choose": "muse.create", "/portal/settings": "settings.manage",
+              "/portal/muse/voice": "muse.create", "/portal/muse/choose": "muse.create", "/portal/projects/add": "muse.create", "/portal/settings": "settings.manage",
               "/portal/voices/choose": "settings.manage",
               **dict.fromkeys(("/portal/lipsync/voice", "/portal/lipsync/muse", "/portal/lipsync/latentsync",
                                "/portal/lipsync/delete", "/portal/lipsync/choose"), "settings.manage"),
@@ -100,6 +100,8 @@ def required(path):
         return VIDEO_PERMS.get(m[1], ADMIN_ONLY)
     if re.fullmatch(r"/portal/job/\d+/\w+", path):
         return "schedule.manage"
+    if re.fullmatch(r"/portal/project/\d+/\w+", path):
+        return "muse.create"
     if path.startswith("/portal/test/"):
         return "settings.manage"
     return POST_PERMS.get(path, ADMIN_ONLY)

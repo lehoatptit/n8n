@@ -38,22 +38,22 @@ class Takes:
         self.db.run("insert or replace into kv(key,value) values(?,?)", f"take_voice_{owner}", json.dumps(
             {"id": voice_id, "name": name[:90], "preview": voices.safe_url(self.cfg, preview)}, ensure_ascii=False))
 
-    def voice(self, text, owner):
-        """Đọc lời thoại thành MP3 để nghe trước khi gửi lệnh tính phí."""
+    def voice(self, text, owner, chosen=None, scene=None):
+        """Đọc lời thoại thành MP3 để nghe trước khi gửi lệnh tính phí. chosen, scene: giọng nhân vật và cảnh trong dự án."""
         text = " ".join(text.split())
         if not text or len(text) > MAX_TEXT:
             raise Rejected(f"lời thoại cần 1-{MAX_TEXT} ký tự")
         if not self.cfg.tts_key:
             raise Rejected("chưa nhập ElevenLabs API key trong Cấu hình")
-        chosen = self.chosen(owner)
+        chosen = chosen or self.chosen(owner)
         if not chosen:
             raise Rejected("chưa chọn giọng đọc")
         if self.db.one("select count(*) n from take where kind='voice' and created_at>?", now() - 86400)["n"] >= MAX_VOICES:
             raise Rejected(f"đã tạo {MAX_VOICES} file giọng trong 24 giờ")
         name, seconds = self.service.read_aloud(text, chosen["id"], "voice")
         return self.get(self.db.run(
-            "insert into take(kind,owner_id,text,voice,file,seconds,status,created_at) values('voice',?,?,?,?,?,'done',?)",
-            owner, text, chosen["name"] or f"Mã {chosen['id']}", name, seconds, now()))
+            "insert into take(kind,owner_id,text,voice,file,seconds,scene_id,status,created_at) values('voice',?,?,?,?,?,?,'done',?)",
+            owner, text, chosen["name"] or f"Mã {chosen['id']}", name, seconds, scene, now()))
 
     def sound(self, take_id, owner):
         """File giọng của chính người này, còn trên máy chủ và dịch vụ ngoài tải được."""
