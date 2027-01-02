@@ -35,6 +35,23 @@ Giới hạn: 4-30 giây, 720p dọc. Meta không công bố danh sách ngôn ng
 
 Video dọc tối đa 3 phút được YouTube xếp vào Shorts.
 
+## Thử khớp miệng tiếng Việt
+
+Nhánh "nhân vật nói, khớp miệng" chưa có trong ứng dụng. Trước khi làm, thử chất lượng bằng `tools/thu_khop_mieng.py`
+(chỉ cần Python 3, không cần cài thêm gì). Nên dùng **cùng một file giọng dưới 29 giây** cho cả hai cách.
+
+| Cách | Lệnh | Phí mỗi lần |
+|---|---|---|
+| LatentSync sửa miệng clip có sẵn | `python3 tools/thu_khop_mieng.py latentsync --clip <link clip> --tieng <link mp3>` | 0,20 USD |
+| MUSE quay clip mới theo giọng | `python3 tools/thu_khop_mieng.py muse --tieng giong.mp3 --giay 10 --mota "..."` | 0,08 USD mỗi giây |
+
+- Clip: link `/media/...mp4` của một video MUSE đang có, mặt rõ, gần chính diện, dài hơn file giọng.
+- Giọng: link công khai hoặc file trên máy. Ứng dụng chưa phát MP3 qua `/media`. File trên máy được nhúng vào lệnh;
+  tài liệu fal.ai không khuyên cách này với file lớn, nên nếu bị từ chối thì dùng link.
+- `--giay`: số giây của file giọng cộng 0,5, làm tròn lên, từ 4 đến 30.
+- Script hỏi `FAL_KEY` hoặc `MUSE_API_KEY` và hỏi lại phí trước khi gửi. Khóa không được lưu hay in ra.
+- Kết quả nằm ở `data/thu-khop-mieng/`. Bị ngắt giữa chừng: `python3 tools/thu_khop_mieng.py tiep <file .json>`, không mất thêm phí.
+
 ## Cập nhật trên VPS
 
 ```sh
