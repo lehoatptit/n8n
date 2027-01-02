@@ -16,6 +16,27 @@ Nút **AI gợi ý caption** nhờ Claude viết caption từ Mô tả cảnh qu
 | BR32 | YouTube: tải đứt thì tải tiếp đúng phiên cũ, không tạo video thứ hai |
 | BR33 | YouTube để video khác chế độ đã chọn thì báo "Cần kiểm tra", không báo đã đăng |
 
+### Tên, âm thanh và khớp miệng
+
+Khi tạo video MUSE có thể chọn **Tiếng gốc của MUSE** hoặc **Giọng ElevenLabs**. Với giọng ElevenLabs: nhập lời thoại, chọn giọng,
+bấm **Tạo giọng để nghe**, nghe xong mới gửi được lệnh; nhân vật nói theo đúng file giọng đó.
+
+Video MUSE hoặc video tải lên đang **Chờ duyệt** có nút **Khớp miệng** (LatentSync, 0,20 USD mỗi lần, video đến 40 giây).
+Kết quả là một bản mới nằm cạnh bản gốc. Bấm **Dùng bản này** để đổi, đổi lại lúc nào cũng được trước khi duyệt.
+
+| Mã | Quy tắc |
+|---|---|
+| BR79 | Tên video không bắt buộc. Chưa đặt tên thì hiện phần đầu của mô tả kèm dấu "…" |
+| BR80 | Caption để trống được khi tạo video MUSE, bắt buộc khi duyệt đăng |
+| BR81 | Chưa tạo file giọng, hoặc vừa sửa lời thoại hay đổi giọng, thì không gửi được lệnh tính phí |
+| BR82 | Video MUSE phải dài hơn file giọng ít nhất 0,5 giây; file giọng phải do chính người đó tạo |
+| BR83 | Khớp miệng luôn sửa từ bản gốc, không ghi đè bản nào; xóa video thì xóa mọi bản |
+| BR84 | Tối đa 10 lần khớp miệng và 30 file giọng trong 24 giờ; mỗi video chỉ chạy một lần khớp miệng cùng lúc |
+| BR85 | Mất phản hồi khi gửi khớp miệng thì báo lỗi và không tự gửi lại |
+| BR86 | Khớp miệng cần quyền `muse.create` và chỉ làm trên video của mình |
+| BR87 | Kiểm tra khóa fal.ai bằng cách đọc bảng giá ở `api.fal.ai`, không mất phí, không cho biết số dư |
+| BR88 | Gói ElevenLabs miễn phí thì khóa các giọng cần trả phí; không đọc được gói thì chỉ nhắc |
+
 ## Bật MUSE
 
 1. Tạo API key tại https://dev.meta.ai và bật thanh toán. Giá công bố: 0,08 USD mỗi giây (video 10 giây = 0,80 USD).
@@ -39,7 +60,7 @@ Video dọc tối đa 3 phút được YouTube xếp vào Shorts.
 
 ## Thử khớp miệng tiếng Việt
 
-Nhánh "nhân vật nói, khớp miệng" chưa có trong ứng dụng. Trước khi làm, thử chất lượng ở trang
+So chất lượng tiếng Việt của hai cách (A: MUSE tự khớp, B: LatentSync sửa clip có sẵn) ở trang
 **Thử khớp miệng** (chỉ quản trị viên thấy, sau khi nhập `FAL_KEY` trong Cấu hình → Khớp miệng): tạo một giọng đọc, chạy hai cách,
 xem kết quả cạnh nhau. Tối đa 10 lần thử trong 24 giờ, không tính vào hạn mức video. Kết quả về theo nhịp 1 phút của n8n.
 

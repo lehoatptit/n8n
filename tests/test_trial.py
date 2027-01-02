@@ -202,6 +202,7 @@ class TrialTest(SystemCase):
 
     def test_limits_and_bad_input(self):
         voice, short = self.trial.voice("Xin chào"), self.clip(1)
+        self.svc.db.run("update content set video='khong-con.mp4' where id=?", short)  # không đọc được file: theo số giây đã đặt
         count = lambda: self.svc.db.one("select count(*) n from trial where kind!='voice'")["n"]
         for path, form in (("voice", {"text": ""}), ("voice", {"text": "a" * 301}), ("muse", {"voice": voice, "prompt": ""}),
                            ("muse", {"voice": 99, "prompt": "x"}), ("latentsync", {"voice": voice, "clip": short}),
@@ -239,7 +240,7 @@ class TrialTest(SystemCase):
         self.assertEqual(self.cfg.fal_key, KEY)
         page = self.view("/portal/settings")
         self.assertNotIn(KEY, page)
-        self.assertNotIn('data-test="fal"', page)
+        self.assertIn('data-test="fal"', page)
         self.assertTrue(re.search(r'name="FAL_KEY"', page))
 
 

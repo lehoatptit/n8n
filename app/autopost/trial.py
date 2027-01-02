@@ -10,13 +10,14 @@ import secrets
 import shutil
 
 from . import lipsync, muse, video, voices
-from .core import ApiError, Rejected, now
+from .core import Rejected, now
 
 MAX_PER_DAY = 10      # số lệnh tính phí trong 24 giờ
 MAX_VOICES = 30       # số lần đọc thử trong 24 giờ, mỗi lần tốn credit ElevenLabs
 MAX_TEXT = 300
 GIVE_UP = 86400       # hỏi kết quả tối đa một ngày
 NAMES = {"muse": "MUSE tự khớp", "latentsync": "LatentSync"}
+LABELS = {"muse": "Cách A: MUSE tự khớp", "latentsync": "Cách B: LatentSync sửa clip có sẵn"}
 UNKNOWN = "Không rõ {} đã nhận lệnh chưa. Kiểm tra trang quản lý của dịch vụ trước khi thử lại, kẻo mất tiền hai lần."
 
 
@@ -70,28 +71,17 @@ class Trial:
             raise Rejected("chưa chọn giọng đọc")
         if self.db.one("select count(*) n from trial where kind='voice' and created_at>?", now() - 86400)["n"] >= MAX_VOICES:
             raise Rejected(f"đã đọc thử {MAX_VOICES} lần trong 24 giờ")
-        name = f"trial-{secrets.token_urlsafe(16)}.mp3"
-        target = self.cfg.data / "media" / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            video.tts(self.cfg, text, target, chosen["id"])
-            seconds = float(video.probe(self.cfg, target)["format"]["duration"])
-            if muse_seconds(seconds) > muse.MAX_SECONDS:
-                raise Rejected(f"giọng dài {seconds:.0f} giây, cần dưới 29 giây: rút ngắn câu đọc")
-            return self.db.run("insert into trial(kind,text,prompt,file,seconds,status,created_at) values('voice',?,?,?,?,'done',?)",
-                               text, chosen["name"] or f"Mã {chosen['id']}", name, seconds, now())
-        except (ApiError, RuntimeError, KeyError, ValueError) as exc:
-            target.unlink(missing_ok=True)
-            self.service.log(f"Không tạo được giọng thử: {exc}", level="error")
-            raise Rejected("không tạo được giọng đọc, xem chi tiết ở Nhật ký") from None
-        except Rejected:
-            target.unlink(missing_ok=True)
-            raise
+        name, seconds = self.service.read_aloud(text, chosen["id"], "trial")
+        if muse_seconds(seconds) > muse.MAX_SECONDS:
+            (self.cfg.data / "media" / name).unlink(missing_ok=True)
+            raise Rejected(f"giọng dài {seconds:.0f} giây, cần dưới 29 giây: rút ngắn câu đọc")
+        return self.db.run("insert into trial(kind,text,prompt,file,seconds,status,created_at) values('voice',?,?,?,?,'done',?)",
+                           text, chosen["name"] or f"Mã {chosen['id']}", name, seconds, now())
 
     def clips(self):
         """Video MUSE có sẵn để đưa cho LatentSync."""
-        found = self.db.all("select id,topic,video,script from content where video is not null order by id desc")
-        return [{**c, "seconds": data["muse"]["seconds"]} for c in found if "muse" in (data := json.loads(c["script"] or "{}"))]
+        found = self.db.all("select id,topic,title,material,video,script from content where video is not null order by id desc")
+        return [{**c, "seconds": self.service.clip_seconds(c["video"]) or data["muse"]["seconds"]} for c in found if "muse" in (data := json.loads(c["script"] or "{}"))]
 
     def order(self, kind, voice_id, prompt="", clip_id=0):
         """Giữ chỗ một lần thử, chưa gọi dịch vụ. Trả về mã; gọi submit ở luồng nền."""
@@ -134,8 +124,7 @@ class Trial:
             if row["kind"] == "latentsync":
                 job = lipsync.submit(self.cfg, f"{self.cfg.public_url}/media/{row['clip']}", sound)
             else:
-                prompt = f'{row["prompt"]}\nThe character says in Vietnamese: "{row["text"]}"\n{muse.COPY_AUDIO}'
-                job = {"video_id": muse.create(self.cfg, prompt, muse_seconds(row["seconds"]), sound)}
+                job = {"video_id": muse.create(self.cfg, muse.speaking(row["prompt"], row["text"]), muse_seconds(row["seconds"]), sound)}
         except Exception as exc:  # luồng nền: mọi lỗi phải đến được người dùng
             clear = re.search(r"-> 4\d\d", str(exc))
             self.fail(row, str(exc) if clear else UNKNOWN.format(NAMES[row["kind"]]) + f" ({exc})")

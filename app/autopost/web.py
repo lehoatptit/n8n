@@ -15,6 +15,8 @@ from .core import ACTOR, Config, notify
 from .perms import Access, Forbidden
 from .portal import Portal
 from .service import Rejected, Service
+from .take import gap_note
+from .trial import muse_seconds
 
 STATIC = Path(__file__).parent / "static"
 TYPES = {".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2", ".txt": "text/plain", ".jpg": "image/jpeg",
@@ -27,6 +29,8 @@ MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch b�
             "script": "Đang dựng lại video", "approve": "Đã duyệt", "reject": "Đã từ chối",
             "back": "Đã đưa về chờ duyệt", "job": "Đã cập nhật bài đăng", "published": "Đã ghi nhận bài đã đăng", "cancel": "Đã hủy bài đăng", "caption": "Đã lưu caption", "voice": "Đã chọn giọng đọc",
             "muse": "Đã gửi cho MUSE, video sẽ về sau vài phút",
+            "take_choose": "Đã chọn giọng. Bấm Tạo giọng để nghe lời thoại", "rename": "Đã đổi tên video",
+            "lipsync": "Đã gửi khớp miệng, bản mới sẽ hiện ở đây sau vài phút", "version": "Đã đổi bản video chờ duyệt",
             "trial_voice": "Đã tạo giọng đọc thử",
             "trial_choose": "Đã chọn giọng. Bấm Tạo giọng đọc để nghe câu của bạn", "trial": "Đã gửi bản thử, kết quả sẽ hiện trên trang này sau vài phút",
             "account": "Đã cập nhật tài khoản", "created": "Đã tạo tài khoản, hãy gửi mật khẩu tạm cho người dùng",
@@ -36,7 +40,7 @@ MESSAGES = {"add": "Đã thêm ý tưởng", "write": "AI đang viết kịch b�
 
 def from_script(path):
     """Địa chỉ do script của trang gọi: lỗi trả về dạng JSON, không chuyển trang."""
-    return path.startswith("/portal/test/") or path == "/portal/muse/caption"
+    return path.startswith("/portal/test/") or path in ("/portal/muse/caption", "/portal/muse/voice")
 
 
 def make_handler(service: Service):
@@ -207,7 +211,7 @@ def make_handler(service: Service):
                 perm = perms.required(path)
                 if perm and not self.access.can(perm):
                     raise Forbidden
-                if m := re.fullmatch(r"/portal/test/(ai|facebook|instagram|tiktok|youtube|muse|tts|telegram)", path):
+                if m := re.fullmatch(r"/portal/test/(ai|facebook|instagram|tiktok|youtube|muse|fal|tts|telegram)", path):
                     ok, message = settings.check(service, m[1])
                     return self.reply(200, {"ok": ok, "message": message})
                 if path == "/portal/muse/caption":
@@ -216,6 +220,12 @@ def make_handler(service: Service):
                         return self.reply(200, {"caption": service.suggest_caption(fields.get("prompt", [""])[0])})
                     except Rejected as exc:
                         return self.reply(400, {"error": str(exc)})
+                if path == "/portal/muse/voice":
+                    fields = {k: v[0] for k, v in parse_qs(raw.decode(), keep_blank_values=True).items()}
+                    try:
+                        return self.reply(200, self.read_line(fields))
+                    except (Rejected, ValueError) as exc:
+                        return self.reply(400, {"error": str(exc) if isinstance(exc, Rejected) else "dữ liệu không hợp lệ"})
                 self.form(path, parse_qs(raw.decode(), keep_blank_values=True), perm)
             except Forbidden:
                 self.forbidden()
@@ -289,7 +299,9 @@ def make_handler(service: Service):
             portal = Portal(service, self.access)
             query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             pages = {"": portal.dashboard, "ideas": portal.ideas, "schedule": lambda: portal.schedule(query.get("from", "")),
-                     "assets": portal.assets, "muse": portal.muse_page, "lipsync": lambda: portal.lipsync_page(query.get("voice", "")), "settings": portal.settings_form,
+                     "assets": portal.assets, "muse": portal.muse_page,
+                     "muse/voices": lambda: portal.voice_list(*(query.get(k, "") for k in ("tab", "page", "gender", "q", "region")), purpose="take"),
+                     "lipsync": lambda: portal.lipsync_page(query.get("voice", "")), "settings": portal.settings_form,
                      "logs": lambda: portal.logs(*(query.get(k, "") for k in ("kind", "who", "days", "q"))),
                      "videos": lambda: portal.videos(query.get("status", ""), query.get("q", "")),
                      "users": portal.users, "permissions": portal.users, "account": portal.account,
@@ -332,6 +344,21 @@ def make_handler(service: Service):
                 return self.reply(200, {"ok": True})
             self.reply(404, {"error": "not found"})
 
+        def sound(self, fields):
+            if not fields.get("sound", "").isdigit():
+                raise Rejected("chưa có file giọng: bấm Tạo giọng để nghe trước")
+            return int(fields["sound"])
+
+        def read_line(self, fields):
+            """Đọc lời thoại để nghe trước. video: mã video sẽ khớp miệng, để báo lệch độ dài."""
+            content = self.visible(int(fields["video"]), "muse.create") if fields.get("video") else None
+            voice = service.takes.voice(fields.get("line", ""), self.user["id"])
+            out = {"id": voice["id"], "url": "/media/" + voice["file"], "seconds": voice["seconds"], "need": muse_seconds(voice["seconds"])}
+            if content:
+                length = service.clip_seconds(service.takes.source(content))
+                out |= {"note": gap_note(length, voice["seconds"]), "fits": voice["seconds"] <= length}
+            return out
+
         def form(self, path, data, perm):
             portal, me = Portal(service, self.access), self.user
             first = {k: v[0] for k, v in data.items()}
@@ -350,9 +377,14 @@ def make_handler(service: Service):
             elif path == "/portal/muse/create":
                 content_id = service.muse_create(first.get("prompt", "").replace("\r\n", "\n"),
                                                  first.get("seconds", ""),
-                                                 first.get("caption", "").replace("\r\n", "\n"), me["id"])
+                                                 first.get("caption", "").replace("\r\n", "\n"), me["id"],
+                                                 first.get("title", ""), self.sound(first) if first.get("audio") == "voice" else 0)
                 background(service.muse_submit, content_id)
                 done, target = "muse", "/portal/muse"
+            elif path == "/portal/muse/choose":
+                service.takes.choose(me["id"], first.get("voice", ""), first.get("owner", ""), first.get("name", ""), first.get("preview", ""))
+                back = urlsplit(self.headers.get("Referer", "")).path
+                done, target = "take_choose", back if re.fullmatch(r"/portal/video/\d{1,12}", back) else "/portal/muse"
             elif path == "/portal/lipsync/voice":
                 service.trial.voice(first.get("text", ""))
                 done, target = "trial_voice", "/portal/lipsync"
@@ -420,7 +452,7 @@ def make_handler(service: Service):
                     note = f"{'Mở khóa' if action == 'unlock' else 'Khóa'} tài khoản {name}"
                 service.log(note)
                 done, target = "account", "/portal/users"
-            elif m := re.fullmatch(r"/portal/video/(\d{1,12})/(write|delete|update|retry|script|approve|reject|back|restore|platforms)", path):
+            elif m := re.fullmatch(r"/portal/video/(\d{1,12})/(write|delete|update|retry|script|approve|reject|back|restore|platforms|rename|lipsync|version)", path):
                 cid, done = int(m[1]), m[2]
                 target = f"/portal/video/{cid}"
                 content = self.visible(cid, perm)
@@ -453,6 +485,12 @@ def make_handler(service: Service):
                         service.approve(cid, captions, when, first.get("video"))
                     else:
                         service.add_platforms(cid, captions, when)
+                elif done == "rename":
+                    service.rename(cid, first.get("title", ""))
+                elif done == "lipsync":
+                    background(service.takes.submit, service.takes.order(cid, self.sound(first), me["id"]))
+                elif done == "version":
+                    service.takes.use(cid, int(first.get("take") or 0))
                 elif done == "restore":
                     service.restore_rejected(cid)
                 elif done == "reject":

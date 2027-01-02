@@ -82,6 +82,56 @@ $$('[data-prompt]').forEach(b => b.onclick = () => {
   const form = $('form[action="/portal/muse/create"]');
   form.prompt.value = b.dataset.prompt; form.caption.value = b.dataset.caption; form.prompt.focus(); form.scrollIntoView(); dirty = true;
 });
+$$('[data-notes]').forEach(list => list.addEventListener('change', () => {
+  const note = $('.gap', list.form); note.textContent = list.selectedOptions[0].dataset.note; note.hidden = !note.textContent;
+}));
+
+// --- lời thoại đọc bằng ElevenLabs: nghe xong mới gửi được lệnh tính phí ---
+$$('[data-voice-box]').forEach(box => {
+  const form = box.closest('form'), go = $('[data-speak]', box), heard = $('[data-heard]', box), note = $('[data-length]', box);
+  const range = form.seconds, least = range?.min, seconds = v => v.toFixed(1).replace('.', ',') + ' giây';
+  let made = null;
+  // Hộp thoại che mất thông báo của trang nên đưa thông báo vào trong.
+  const say = text => { toast('error', text); box.closest('dialog')?.append($('.toast')); };
+  const length = () => {
+    if (!made) return;
+    const gap = range ? range.value - made.seconds : 0;
+    note.textContent = `Giọng dài ${seconds(made.seconds)}. ` + (made.note || (gap >= 1 ? `Video dài hơn giọng ${seconds(gap)}: MUSE vẫn quay phần dư nhưng không có lời thoại.` : ''));
+  };
+  const clear = () => {
+    made = null; form.sound.value = ''; heard.hidden = true; $('audio', box).pause();
+    if (range) { range.min = least; slide(range); }
+  };
+  form.line.addEventListener('input', clear);
+  document.addEventListener('voice-changed', clear);
+  range?.addEventListener('input', length);
+  $$('[name=audio]', form).forEach(r => {
+    const show = () => { box.hidden = form.audio.value !== 'voice'; if (box.hidden) clear(); };
+    r.addEventListener('change', show); show();
+  });
+  go.onclick = async () => {
+    if (!form.line.value.trim()) { say('Nhập lời thoại trước'); form.line.focus(); return; }
+    const label = go.innerHTML, body = new URLSearchParams({line: form.line.value});
+    if (box.dataset.video) body.set('video', box.dataset.video);
+    clear(); go.disabled = true; go.textContent = 'Đang đọc…'; form.line.readOnly = true;
+    try {
+      const r = await fetch('/portal/muse/voice', {method: 'POST', body}), d = await r.json();
+      if (!r.ok) say(d.error);
+      else if (range && d.need > range.max) say(`Giọng dài ${seconds(d.seconds)}, video MUSE tối đa ${range.max} giây. Hãy rút ngắn lời thoại.`);
+      else {
+        made = d; if (d.fits !== false) form.sound.value = d.id;
+        $('audio', box).src = d.url; heard.hidden = false;
+        if (range) { range.min = d.need; range.value = d.need; slide(range); }
+        length();
+      }
+    } catch { say('Không gọi được máy chủ'); }
+    go.innerHTML = label; go.disabled = false; form.line.readOnly = false;
+  };
+  form.addEventListener('submit', e => {
+    if (box.hidden || form.sound.value) return;
+    e.preventDefault(); say(made ? 'Giọng dài hơn video, hãy rút ngắn lời thoại.' : 'Bấm Tạo giọng để nghe trước khi gửi.'); go.focus();
+  });
+});
 $$('[data-suggest]').forEach(b => {
   const form = b.closest('form'), back = $('[data-restore]', form), label = b.innerHTML;
   let old = '';
@@ -289,7 +339,7 @@ if (picker) {
       const part = doc.getElementById(picker.dataset.picker), said = $('.toast', doc);
       if (!part) { location.reload(); return; }
       const bad = said?.classList.contains('error');
-      if (!bad) { document.getElementById(picker.dataset.picker).replaceWith(part); box.close(); }
+      if (!bad) { document.getElementById(picker.dataset.picker).replaceWith(part); box.close(); document.dispatchEvent(new Event('voice-changed')); }
       if (said) { toast(bad ? 'error' : 'ok', said.textContent); if (bad) box.append($('.toast')); }
     } catch { toast('error', 'Không gọi được máy chủ'); box.append($('.toast')); }
     go.disabled = false;
@@ -297,10 +347,10 @@ if (picker) {
   picker.onclick = e => { e.preventDefault(); box.showModal(); load(picker.href); };
   box.firstElementChild.onclick = () => box.close();
   box.addEventListener('close', () => audio.pause());
-  box.addEventListener('click', e => { const a = e.target.closest('a[href^="/portal/voices"]'); if (a) { e.preventDefault(); load(a.href); } });
+  box.addEventListener('click', e => { const a = e.target.closest('a[href^="' + picker.pathname + '"]'); if (a) { e.preventDefault(); load(a.href); } });
   box.addEventListener('submit', e => {
     const form = e.target;
-    if (form.method === 'get') { e.preventDefault(); load('/portal/voices?' + new URLSearchParams(new FormData(form))); return; }
+    if (form.method === 'get') { e.preventDefault(); load(picker.pathname + '?' + new URLSearchParams(new FormData(form))); return; }
     if (picker.dataset.picker) { e.preventDefault(); swap(form); return; }
     if (dirty) { e.preventDefault(); toast('error', 'Hãy lưu hoặc bỏ thay đổi trong Cấu hình trước khi đổi giọng.'); return; }
     const back = document.createElement('input'); back.type = 'hidden'; back.name = 'back'; back.value = 'settings'; form.append(back);

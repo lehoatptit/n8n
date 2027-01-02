@@ -152,7 +152,7 @@ class BusinessFlowTest(PermissionBase):
         self.member("lan"), self.member("minh")
         other = self.review("minh")
         idea = self.svc.add_idea("Ý của hệ thống")
-        self.grant("content.approve", "schedule.manage")  # có quyền vẫn không với tới nội dung không xem được
+        self.grant("content.approve", "schedule.manage", "muse.create")  # có quyền vẫn không với tới nội dung không xem được
         self.svc.approve(self.review("minh"), {"facebook": "c"}, now() + 3600)
         before = self.snapshot()
         for cid in (other, idea):
@@ -176,6 +176,21 @@ class BusinessFlowTest(PermissionBase):
         for action in perms.VIDEO_PERMS:
             self.assertEqual(self.do("lan", f"/portal/video/{other}/{action}", {"topic": "x", "voiceover": "x"}), 403, action)
         self.assertEqual(self.snapshot(), before)
+
+    def test_lipsync_only_on_own_video(self):
+        self.member("lan"), self.member("minh")
+        mine, other = self.review("lan"), self.review("minh")
+        self.assertNotIn("khop-mieng", self.see("lan", f"/portal/video/{mine}"))
+        self.grant("content.view_all", "muse.create")
+        self.assertIn('href="#khop-mieng"', self.see("lan", f"/portal/video/{mine}"))
+        self.assertNotIn("khop-mieng", self.see("lan", f"/portal/video/{other}"))
+        for action in ("lipsync", "version", "rename"):
+            self.assertEqual(self.do("lan", f"/portal/video/{other}/{action}", {"title": "x", "sound": "1", "take": "1"}), 403, action)
+        self.assertEqual(self.do("lan", "/portal/muse/voice", {"line": "x", "video": str(other)}), 403)
+        self.assertEqual(self.do("lan", "/portal/muse/voice", {"line": "x", "video": str(mine)}), 200)
+        self.see("lan", "/portal/muse/voices")  # người có quyền MUSE tự chọn giọng
+        self.assertEqual(self.req("lan", "GET", "/portal/voices")[0], 403)
+        self.assertEqual(self.do("lan", "/portal/voices/choose", {"voice": "mine1"}), 403)
 
     def test_tc07_view_all_plus_approve_makes_a_reviewer(self):
         self.member("lan"), self.member("minh")
@@ -240,9 +255,9 @@ class BusinessFlowTest(PermissionBase):
 
 
 class AccessControlTest(PermissionBase):
-    POSTS = ["/portal/settings", "/portal/voices/choose", "/portal/muse/create", "/portal/assets/delete", "/portal/permissions",
+    POSTS = ["/portal/settings", "/portal/voices/choose", "/portal/muse/create", "/portal/muse/choose", "/portal/muse/voice", "/portal/assets/delete", "/portal/permissions",
              "/portal/users/add", "/portal/users/1/role", "/portal/users/2/role", "/portal/users/2/lock", "/portal/users/2/unlock",
-             "/portal/users/2/password", "/portal/test/ai", "/portal/test/telegram", "/portal/chua-khai-bao"]
+             "/portal/users/2/password", "/portal/test/ai", "/portal/test/fal", "/portal/test/telegram", "/portal/chua-khai-bao"]
 
     def test_tc20_user_blocked_from_every_admin_action(self):
         self.member()
@@ -251,7 +266,7 @@ class AccessControlTest(PermissionBase):
         before = self.snapshot()
         data = {"FB_PAGE_ID": "999999", "voice": "mine1", "role": "admin", "username": "hack", "name": "h", "password": "x" * 12,
                 "perm": "users.manage", "platform": "facebook", "caption_facebook": "x", "caption": "x", "when": "2099-01-01T00:00"}
-        paths = self.POSTS + [f"/portal/video/{cid}/{a}" for a in ("approve", "reject", "restore", "back", "platforms")]
+        paths = self.POSTS + [f"/portal/video/{cid}/{a}" for a in ("approve", "reject", "restore", "back", "platforms", "lipsync", "version")]
         paths += [f"/portal/job/1/{a}" for a in ("now", "reschedule", "cancel", "restore", "published", "retry", "caption", "confirm")]
         for path in paths:
             self.assertEqual(self.do("lan", path, data), 403, path)

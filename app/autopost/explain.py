@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
 HOSTS = [("anthropic", "ai", "Claude"), ("elevenlabs", "tts", "ElevenLabs"), ("api.meta.ai", "muse", "MUSE"),
-         ("fal.run", "fal", "fal.ai"),
+         ("fal.run", "fal", "fal.ai"), ("api.fal.ai", "fal", "fal.ai"),
          ("facebook", "facebook", "Facebook"), ("tiktok", "tiktok", "TikTok"), ("google", "youtube", "YouTube"),
          ("telegram", "telegram", "Telegram")]
 CALL = re.compile(r"(?:GET|POST|PUT|DELETE|tải video MUSE|tải video khớp miệng)(?: (\S+))? -> (\w+):? ?(.*)", re.S)
