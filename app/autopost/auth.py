@@ -273,6 +273,7 @@ __ERROR____WARN__<input type="hidden" name="next" value="__NEXT__">
 <div class="chips"><span>AI viết kịch bản</span><span>Facebook</span><span>Instagram</span><span>TikTok</span><span>YouTube</span></div>
 </main>
 <script>
+if(location.protocol==='https:')document.querySelector('.warn')?.remove();
 const eye=document.querySelector('.eye');eye.onclick=()=>{const i=eye.previousElementSibling,s=i.type==='password';i.type=s?'text':'password';eye.textContent=s?'Ẩn':'Hiện'};
 document.querySelector('form').addEventListener('submit',()=>document.querySelector('.go').classList.add('busy'));
 </script></body></html>"""
